@@ -133,12 +133,15 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
-              '1-Tap Demo Profiles (For Testing & Judging)',
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
-                color: WeCareColors.charcoalInk,
+            Semantics(
+              header: true,
+              child: const Text(
+                'WeCare Accounts (Mobile & Desktop)',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: WeCareColors.charcoalInk,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -163,15 +166,7 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
                   },
                 ),
                 _ProfileButton(
-                  label: 'Youth Volunteer: Aarav',
-                  selected: widget.repository.activeRole == AppRole.volunteer,
-                  onTap: () {
-                    widget.repository.setActiveRole(AppRole.volunteer);
-                    Navigator.of(context).pop();
-                  },
-                ),
-                _ProfileButton(
-                  label: 'Ward 12 RWA Admin',
+                  label: 'Admin: Volunteer & Ward 12 RWA (Desktop)',
                   selected: widget.repository.activeRole == AppRole.admin,
                   onTap: () {
                     widget.repository.setActiveRole(AppRole.admin);
@@ -186,6 +181,22 @@ class _QrHandshakeSheetBodyState extends State<_QrHandshakeSheetBody> {
                     Navigator.of(context).pop();
                   },
                 ),
+                ...widget.repository.accounts
+                    .where((a) =>
+                        a.id != 'acc_senior_narayanan' &&
+                        a.id != 'acc_family_meera' &&
+                        a.id != 'acc_admin_ward12')
+                    .map((acc) {
+                  return _ProfileButton(
+                    label:
+                        '${acc.fullName} (${acc.isDesktopApp ? "Desktop" : "Mobile"})',
+                    selected: widget.repository.activeAccount.id == acc.id,
+                    onTap: () {
+                      widget.repository.switchToAccount(acc);
+                      Navigator.of(context).pop();
+                    },
+                  );
+                }),
               ],
             ),
           ],

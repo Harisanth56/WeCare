@@ -1,10 +1,45 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/jozz_assistant_controller.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
+
+class _FakeExternalLaunchService extends ExternalLaunchService {
+  _FakeExternalLaunchService({
+    this.deviceContacts = const <DeviceContactMatch>[],
+  }) : super(enableLaunch: false);
+
+  final List<DeviceContactMatch> deviceContacts;
+  final List<String> calledNumbers = <String>[];
+  final List<String> whatsAppNumbers = <String>[];
+
+  @override
+  Future<bool> callPhone(String phoneNumber) async {
+    calledNumbers.add(phoneNumber);
+    return true;
+  }
+
+  @override
+  Future<List<DeviceContactMatch>> searchContacts(String query) async {
+    final lower = query.toLowerCase();
+    return deviceContacts
+        .where((c) => c.name.toLowerCase().contains(lower))
+        .toList(growable: false);
+  }
+
+  @override
+  Future<bool> openWhatsApp({
+    required String phoneNumber,
+    required String message,
+  }) async {
+    whatsAppNumbers.add(phoneNumber);
+    return true;
+  }
+}
 
 void main() {
   group('ScamDetectorService', () {
@@ -240,6 +275,109 @@ void main() {
       final candId = repo.activeVolunteerCandidate!.id;
       repo.approveKycCandidate(candId);
       expect(repo.isVolunteerPendingApproval, isFalse);
+    });
+
+    test('pre-seeds Senior, Family, and Combined Desktop Admin accounts and creates new accounts',
+        () async {
+      final repo = EcosystemRepository();
+      addTearDown(repo.dispose);
+
+      expect(repo.accountsForRole(AppRole.senior), hasLength(1));
+      expect(repo.accountsForRole(AppRole.child), hasLength(1));
+      expect(repo.accountsForRole(AppRole.admin), hasLength(1));
+      expect(repo.accountsForRole(AppRole.admin).first.isDesktopApp, isTrue);
+
+      final createdFamily = await repo.createAccount(
+        fullName: 'Karthik Nair',
+        role: AppRole.child,
+        contact: 'karthik@example.com',
+        wardLabel: 'Chennai',
+      );
+      expect(createdFamily.isDesktopApp, isFalse);
+      expect(repo.activeRole, AppRole.child);
+      expect(repo.activeAccount.fullName, 'Karthik Nair');
+    });
+  });
+
+  group('Jozz wake-word, contacts calling, and full-app hands-free flow', () {
+    test('parses Jozz and Hey Jozz wake phrases and strips trailing command', () {
+      final onlyWake = VoiceIntentService.parseWakePhrase('Hey Jozz');
+      expect(onlyWake.detected, isTrue);
+      expect(onlyWake.commandText, isEmpty);
+
+      final bareWake = VoiceIntentService.parseWakePhrase('jozz');
+      expect(bareWake.detected, isTrue);
+      expect(bareWake.commandText, isEmpty);
+
+      final withCommand =
+          VoiceIntentService.parseWakePhrase('Hey Jozz, call my daughter');
+      expect(withCommand.detected, isTrue);
+      expect(withCommand.commandText, 'call my daughter');
+
+      final sttVariant =
+          VoiceIntentService.parseWakePhrase('hey joss what is my medicine schedule');
+      expect(sttVariant.detected, isTrue);
+      expect(sttVariant.commandText, 'what is my medicine schedule');
+
+      final unrelated =
+          VoiceIntentService.parseWakePhrase('The weather looks nice today');
+      expect(unrelated.detected, isFalse);
+    });
+
+    test('Jozz wakes on Hey Jozz, greets user by name, runs multi-turn actions, and sleeps on Bye Jozz',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final repo = EcosystemRepository(startAuthenticated: true);
+      addTearDown(repo.dispose);
+      final fakeLauncher = _FakeExternalLaunchService(
+        deviceContacts: const [
+          DeviceContactMatch(name: 'Harish Kumar', phone: '+91 99001 12233'),
+        ],
+      );
+      final jozz = JozzAssistantController(
+        repository: repo,
+        intentService: VoiceIntentService(apiKey: ''),
+        speechService: VoiceSpeechService(enablePlatformPlugins: false),
+        launchService: fakeLauncher,
+      );
+      addTearDown(jozz.dispose);
+
+      // Background speech without wake word is ignored in standby.
+      await jozz.handleSpokenInput('Pass me the newspaper please');
+      expect(jozz.isAwake, isFalse);
+
+      // Wake word greets with "Hi {username}!"
+      await jozz.handleSpokenInput('Hey Jozz');
+      expect(jozz.isAwake, isTrue);
+      expect(jozz.messages.last.text, contains('Hi Narayanan'));
+
+      // Active conversation without repeating wake word: medicine schedule
+      await jozz.handleSpokenInput('What is my medicine schedule?');
+      expect(repo.seniorSubRoute, SeniorSubRoute.medicines);
+      expect(jozz.messages.last.text, contains('Morning BP Tablet'));
+
+      // Mark specific medicine taken
+      await jozz.handleSpokenInput('I took my Vitamin D');
+      expect(
+        repo.medicines.firstWhere((m) => m.id == 'med_vitd').taken,
+        isTrue,
+      );
+
+      // Call device contact by name
+      await jozz.handleSpokenInput('Call Harish');
+      expect(fakeLauncher.calledNumbers, contains('+91 99001 12233'));
+      expect(jozz.messages.last.text, contains('Harish Kumar'));
+
+      // Live scam shield analysis
+      await jozz.handleSpokenInput(
+        'Someone called saying CBI digital arrest and asked for Aadhaar',
+      );
+      expect(repo.seniorSubRoute, SeniorSubRoute.safeDigitalHelper);
+      expect(repo.lastScamAnalysis?.verdict, ScamVerdict.danger);
+
+      // Sleep back to standby
+      await jozz.handleSpokenInput('Bye Jozz');
+      expect(jozz.isAwake, isFalse);
     });
   });
 }

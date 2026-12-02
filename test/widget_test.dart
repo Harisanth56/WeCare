@@ -5,6 +5,7 @@ import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
+import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/main.dart';
 
 WeCareApp _buildTestApp(EcosystemRepository repo) {
@@ -219,8 +220,25 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('Combined Desktop Admin portal meets accessibility guidelines',
+      (WidgetTester tester) async {
+    final handle = tester.ensureSemantics();
+    final repo = EcosystemRepository(startAuthenticated: true);
+    repo.setActiveRole(AppRole.admin);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+  });
+
   testWidgets(
-      'Volunteer KYC pending gate -> RWA Admin approval + Child Remote Medicine Editor',
+      'Combined Desktop Admin (Volunteer + RWA KYC) + Family & Senior Mobile Medicine sync',
       (WidgetTester tester) async {
     final repo = EcosystemRepository();
     addTearDown(repo.dispose);
@@ -228,8 +246,8 @@ void main() {
     await tester.pumpWidget(_buildTestApp(repo));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Youth Volunteer / Ward RWA'));
-    await tester.tap(find.text('Youth Volunteer / Ward RWA'));
+    await tester.ensureVisible(find.text('Admin Account (Volunteer & RWA)'));
+    await tester.tap(find.text('Admin Account (Volunteer & RWA)'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('Create Account'));
@@ -237,38 +255,35 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(
-      find.text('Submit Volunteer KYC for RWA Approval'),
+      find.text('Volunteer Field Badge (Pending Ward 12 KYC)'),
     );
-    await tester.tap(find.text('Submit Volunteer KYC for RWA Approval'));
+    await tester.tap(find.text('Volunteer Field Badge (Pending Ward 12 KYC)'));
     await tester.pumpAndSettle();
-
-    expect(
-      find.text('Pending Ward 12 RWA Approval'),
-      findsOneWidget,
-    );
 
     await tester.ensureVisible(
-      find.text('Demo: Open RWA Admin to Approve Badge'),
+      find.text('Create Admin Account & Open Desktop'),
     );
-    await tester.tap(find.text('Demo: Open RWA Admin to Approve Badge'));
+    await tester.tap(find.text('Create Admin Account & Open Desktop'));
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Indiranagar Ward 12 RWA Admin Portal'),
+      find.text('Indiranagar Ward 12 Community & RWA Admin Portal'),
       findsOneWidget,
     );
+    expect(find.text('Pending Ward 12 RWA Approval'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Approve RWA Badge').first);
     await tester.tap(find.text('Approve RWA Badge').first);
     await tester.pumpAndSettle();
+    expect(find.text('Pending Ward 12 RWA Approval'), findsNothing);
 
-    await tester.ensureVisible(find.text('Volunteer'));
-    await tester.tap(find.text('Volunteer'));
+    await tester.ensureVisible(find.text('Volunteer & Escorts'));
+    await tester.tap(find.text('Volunteer & Escorts'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('(Youth Volunteer)'), findsOneWidget);
+    expect(find.text('Safety Escorts & Local Errands'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Family'));
-    await tester.tap(find.text('Family'));
+    await tester.ensureVisible(find.text('Family (Mobile)'));
+    await tester.tap(find.text('Family (Mobile)'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('+ Add / Update Medicine Remotely'));
@@ -286,8 +301,8 @@ void main() {
 
     expect(find.textContaining('0 / 4 Taken'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Senior'));
-    await tester.tap(find.text('Senior'));
+    await tester.ensureVisible(find.text('Senior (Mobile)'));
+    await tester.tap(find.text('Senior (Mobile)'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('View: Simple'));

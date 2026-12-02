@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/jozz_assistant_controller.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/supabase_sync_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
@@ -25,7 +26,6 @@ import 'package:wecare/ui/features/senior/services_screen.dart';
 import 'package:wecare/ui/features/senior/silver_wisdom_screen.dart';
 import 'package:wecare/ui/features/sos/sos_overlay_screen.dart';
 import 'package:wecare/ui/features/split_demo/live_split_view_screen.dart';
-import 'package:wecare/ui/features/volunteer/volunteer_hub_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +68,7 @@ class _WeCareAppState extends State<WeCareApp> {
   late final VoiceIntentService _intentService;
   late final VoiceSpeechService _speechService;
   late final ExternalLaunchService _launchService;
+  late final JozzAssistantController _jozzController;
   late final bool _ownsRepository;
 
   @override
@@ -79,7 +80,16 @@ class _WeCareAppState extends State<WeCareApp> {
         VoiceIntentService(apiKey: _repository.geminiApiKey);
     _speechService = widget.speechService ?? VoiceSpeechService();
     _launchService = widget.launchService ?? const ExternalLaunchService();
+    _jozzController = JozzAssistantController(
+      repository: _repository,
+      intentService: _intentService,
+      speechService: _speechService,
+      launchService: _launchService,
+    );
     _repository.addListener(_syncGeminiKey);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _jozzController.ensureStarted();
+    });
   }
 
   void _syncGeminiKey() {
@@ -91,6 +101,7 @@ class _WeCareAppState extends State<WeCareApp> {
   @override
   void dispose() {
     _repository.removeListener(_syncGeminiKey);
+    _jozzController.dispose();
     if (_ownsRepository) {
       _repository.dispose();
     }
@@ -132,6 +143,7 @@ class _WeCareAppState extends State<WeCareApp> {
             intentService: _intentService,
             speechService: _speechService,
             launchService: _launchService,
+            jozzController: _jozzController,
           ),
         );
       },
@@ -146,17 +158,20 @@ class WeCareShell extends StatelessWidget {
     required this.intentService,
     required this.speechService,
     required this.launchService,
+    required this.jozzController,
   });
 
   final EcosystemRepository repository;
   final VoiceIntentService intentService;
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
+  final JozzAssistantController jozzController;
 
   bool get _isWidescreenRole =>
-      repository.authStage == AuthEntryStage.authenticated &&
-      (repository.activeRole == AppRole.admin ||
-          repository.activeRole == AppRole.splitDemo);
+      (repository.authStage == AuthEntryStage.authenticated &&
+          (repository.activeRole == AppRole.admin ||
+              repository.activeRole == AppRole.splitDemo)) ||
+      repository.authStage == AuthEntryStage.adminAuth;
 
   @override
   Widget build(BuildContext context) {
@@ -247,17 +262,16 @@ class WeCareShell extends StatelessWidget {
             speechService: speechService,
             initialRole: AppRole.child,
           );
-        case AuthEntryStage.volunteerAuth:
-          return RoleAuthScreen(
-            repository: repository,
-            speechService: speechService,
-            initialRole: AppRole.volunteer,
-          );
         case AuthEntryStage.adminAuth:
-          return RoleAuthScreen(
-            repository: repository,
-            speechService: speechService,
-            initialRole: AppRole.admin,
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 580),
+              child: RoleAuthScreen(
+                repository: repository,
+                speechService: speechService,
+                initialRole: AppRole.admin,
+              ),
+            ),
           );
         case AuthEntryStage.authenticated:
           break;
@@ -289,12 +303,14 @@ class WeCareShell extends StatelessWidget {
             ),
             if (isSenior)
               PersistentVoiceMitrBar(
+                jozzController: jozzController,
                 onOpenVoiceMitr: () => showVoiceMitrSheet(
                   context: context,
                   repository: repository,
                   intentService: intentService,
                   speechService: speechService,
                   launchService: launchService,
+                  jozzController: jozzController,
                 ),
               ),
           ],
@@ -319,6 +335,7 @@ class WeCareShell extends StatelessWidget {
                       intentService: intentService,
                       speechService: speechService,
                       launchService: launchService,
+                      jozzController: jozzController,
                     ),
                   )
                 : SeniorIntermediateScreen(
@@ -352,8 +369,6 @@ class WeCareShell extends StatelessWidget {
           repository: repository,
           launchService: launchService,
         );
-      case AppRole.volunteer:
-        return VolunteerHubScreen(repository: repository);
       case AppRole.admin:
         return RwaAdminPortal(repository: repository);
       case AppRole.splitDemo:
@@ -422,8 +437,12 @@ class _CleanConsumerHeader extends StatelessWidget {
                     ),
                     Text(
                       isSenior
-                          ? repository.medicalCard.seniorName
-                          : repository.activeRole.name.toUpperCase(),
+                          ? '${repository.medicalCard.seniorName} • Mobile App'
+                          : repository.activeRole == AppRole.admin
+                              ? '${repository.activeAccount.fullName} • Desktop Admin App'
+                              : repository.activeRole == AppRole.child
+                                  ? '${repository.activeAccount.fullName} • Mobile Family App'
+                                  : 'Live Split Demo • Desktop',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -555,26 +574,19 @@ class _DesktopPresenterBar extends StatelessWidget {
                   onTap: repository.signOutToWelcome,
                 ),
                 _PresenterChip(
-                  label: l10n.roleSenior,
+                  label: 'Senior (Mobile)',
                   selected: isAuth && repository.activeRole == AppRole.senior,
                   onTap: () =>
                       repository.enterPresenterDemo(role: AppRole.senior),
                 ),
                 _PresenterChip(
-                  label: l10n.roleFamily,
+                  label: 'Family (Mobile)',
                   selected: isAuth && repository.activeRole == AppRole.child,
                   onTap: () =>
                       repository.enterPresenterDemo(role: AppRole.child),
                 ),
                 _PresenterChip(
-                  label: l10n.roleVolunteer,
-                  selected:
-                      isAuth && repository.activeRole == AppRole.volunteer,
-                  onTap: () =>
-                      repository.enterPresenterDemo(role: AppRole.volunteer),
-                ),
-                _PresenterChip(
-                  label: l10n.roleAdmin,
+                  label: 'Admin (Desktop)',
                   selected: isAuth && repository.activeRole == AppRole.admin,
                   onTap: () =>
                       repository.enterPresenterDemo(role: AppRole.admin),

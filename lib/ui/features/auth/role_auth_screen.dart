@@ -5,7 +5,9 @@ import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
 import 'package:wecare/ui/core/wecare_widgets.dart';
 
-/// Role-based Sign In & Create Account screens for Family, Volunteer, and RWA Admin.
+/// Unified Sign In & Create Account flow for:
+/// - Family Member Account (Mobile App)
+/// - Combined Admin Account (Volunteer + Ward RWA Desktop App)
 class RoleAuthScreen extends StatefulWidget {
   const RoleAuthScreen({
     super.key,
@@ -23,36 +25,30 @@ class RoleAuthScreen extends StatefulWidget {
 }
 
 class _RoleAuthScreenState extends State<RoleAuthScreen> {
-  late AppRole _selectedRole;
   bool _isCreateMode = false;
+  bool _requireVolunteerKyc = false;
 
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _emailOrPhoneCtrl = TextEditingController();
   final TextEditingController _passwordCtrl = TextEditingController();
-  final TextEditingController _addressCtrl = TextEditingController(
-    text: 'Green Park Block C, Ward 12',
+  final TextEditingController _wardAddressCtrl = TextEditingController(
+    text: 'Indiranagar Ward 12, Green Park',
   );
   final TextEditingController _kycSummaryCtrl = TextEditingController(
-    text: 'College ID & Aadhaar Verified',
+    text: 'College ID & Ward Verification',
   );
+
+  bool get _isAdmin => widget.initialRole == AppRole.admin;
 
   @override
   void initState() {
     super.initState();
-    _selectedRole = widget.initialRole;
-    _prefillForRole(_selectedRole);
-  }
-
-  void _prefillForRole(AppRole role) {
-    if (role == AppRole.child) {
-      _nameCtrl.text = 'Meera (Daughter)';
-      _emailOrPhoneCtrl.text = 'meera.bengaluru@example.com';
-    } else if (role == AppRole.volunteer) {
-      _nameCtrl.text = 'Riya Menon';
-      _emailOrPhoneCtrl.text = '+91 98455 11229';
+    if (_isAdmin) {
+      _nameCtrl.text = 'Suresh Nair & Aarav Sharma';
+      _emailOrPhoneCtrl.text = 'admin@ward12rwa.org';
     } else {
-      _nameCtrl.text = 'Secretary Suresh Nair';
-      _emailOrPhoneCtrl.text = 'ward12.rwa@wecare.org';
+      _nameCtrl.text = 'Meera Nair';
+      _emailOrPhoneCtrl.text = 'meera.care@greenpark.in';
     }
   }
 
@@ -61,16 +57,14 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
     _nameCtrl.dispose();
     _emailOrPhoneCtrl.dispose();
     _passwordCtrl.dispose();
-    _addressCtrl.dispose();
+    _wardAddressCtrl.dispose();
     _kycSummaryCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isVolunteer = _selectedRole == AppRole.volunteer;
-    final isAdmin = _selectedRole == AppRole.admin;
-    final isChild = _selectedRole == AppRole.child;
+    final roleAccounts = widget.repository.accountsForRole(widget.initialRole);
 
     return Scaffold(
       backgroundColor: WeCareColors.warmIvory,
@@ -78,11 +72,9 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
         child: Column(
           children: [
             SeniorSubPageHeader(
-              title: isChild
-                  ? 'Family Caregiver Portal'
-                  : isVolunteer
-                      ? 'Youth Volunteer Onboarding'
-                      : 'Ward RWA Admin Login',
+              title: _isAdmin
+                  ? 'Admin Portal (Volunteer & Ward RWA)'
+                  : 'Family Member Account',
               onBackHome: () =>
                   widget.repository.setAuthStage(AuthEntryStage.welcome),
               speechService: widget.speechService,
@@ -94,46 +86,37 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!isChild)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 56),
-                              child: ChoiceChip(
-                                selected: isVolunteer,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.padded,
-                                onSelected: (_) {
-                                  setState(() {
-                                    _selectedRole = AppRole.volunteer;
-                                    _prefillForRole(_selectedRole);
-                                  });
-                                },
-                                label: const Text('Youth Volunteer'),
-                              ),
-                            ),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 56),
-                              child: ChoiceChip(
-                                selected: isAdmin,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.padded,
-                                onSelected: (_) {
-                                  setState(() {
-                                    _selectedRole = AppRole.admin;
-                                    _prefillForRole(_selectedRole);
-                                  });
-                                },
-                                label: const Text('Ward RWA Admin'),
-                              ),
-                            ),
-                          ],
+                    // Device Form Factor Badge
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Chip(
+                        backgroundColor: _isAdmin
+                            ? WeCareColors.indigoSoftBg
+                            : WeCareColors.sageSoftBg,
+                        avatar: Icon(
+                          _isAdmin
+                              ? Icons.desktop_windows_rounded
+                              : Icons.smartphone_rounded,
+                          color: _isAdmin
+                              ? WeCareColors.calmIndigo
+                              : WeCareColors.deepSageAccessible,
+                        ),
+                        label: Text(
+                          _isAdmin
+                              ? 'Desktop App • Combined Volunteer & RWA Admin'
+                              : 'Mobile App • Family Caregiver Portal',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: _isAdmin
+                                ? WeCareColors.calmIndigo
+                                : WeCareColors.deepSageAccessible,
+                          ),
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 12),
+
                     Wrap(
                       spacing: 10,
                       runSpacing: 10,
@@ -171,6 +154,7 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
+
                     Container(
                       padding: const EdgeInsets.all(20),
                       decoration: WeCareDecorations.calmCard(),
@@ -191,71 +175,82 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                             controller: _emailOrPhoneCtrl,
                             style: const TextStyle(fontSize: 18),
                             decoration: InputDecoration(
-                              labelText:
-                                  isAdmin ? 'Ward Official Email' : 'Email / Phone',
+                              labelText: _isAdmin
+                                  ? 'Ward Admin / Volunteer Email'
+                                  : 'Email or Mobile Number',
                             ),
                           ),
                           const SizedBox(height: 12),
-                          if (isAdmin || _isCreateMode) ...[
+                          TextField(
+                            controller: _passwordCtrl,
+                            obscureText: true,
+                            style: const TextStyle(fontSize: 18),
+                            decoration: InputDecoration(
+                              labelText: _isCreateMode
+                                  ? 'Create Password (Optional for Demo)'
+                                  : 'Password / Passcode (Optional in Demo)',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (_isCreateMode) ...[
                             TextField(
-                              controller: _passwordCtrl,
-                              obscureText: true,
+                              controller: _wardAddressCtrl,
                               style: const TextStyle(fontSize: 18),
-                              decoration: InputDecoration(
-                                labelText: isAdmin
-                                    ? 'Password / 2FA Code'
-                                    : 'Create Passcode (Optional for Demo)',
+                              decoration: const InputDecoration(
+                                labelText: 'Ward / Colony / City',
                               ),
                             ),
                             const SizedBox(height: 12),
                           ],
-                          if (isVolunteer && _isCreateMode) ...[
-                            TextField(
-                              controller: _addressCtrl,
-                              style: const TextStyle(fontSize: 18),
-                              decoration: const InputDecoration(
-                                labelText: 'Colony / Flat Address',
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _kycSummaryCtrl,
-                              style: const TextStyle(fontSize: 18),
-                              decoration: const InputDecoration(
-                                labelText: 'ID & Police Clearance Status',
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: WeCareColors.amberSoftBg,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: WeCareColors.amberBorder,
-                                ),
-                              ),
-                              child: const Text(
-                                'New volunteers enter "Pending RWA Approval" until Ward 12 RWA Admin verifies and approves their badge.',
+                          if (_isAdmin && _isCreateMode) ...[
+                            SwitchListTile(
+                              value: _requireVolunteerKyc,
+                              onChanged: (v) =>
+                                  setState(() => _requireVolunteerKyc = v),
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                'Volunteer Field Badge (Pending Ward 12 KYC)',
                                 style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
+                              subtitle: const Text(
+                                'Enable to require RWA Secretary approval before accepting senior escorts.',
+                              ),
                             ),
-                            const SizedBox(height: 12),
+                            if (_requireVolunteerKyc) ...[
+                              TextField(
+                                controller: _kycSummaryCtrl,
+                                style: const TextStyle(fontSize: 18),
+                                decoration: const InputDecoration(
+                                  labelText: 'ID & Police Clearance Status',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                           ],
                           ElevatedButton.icon(
                             onPressed: () async {
-                              if (isVolunteer && _isCreateMode) {
+                              if (_isAdmin &&
+                                  _isCreateMode &&
+                                  _requireVolunteerKyc) {
                                 await widget.repository.registerVolunteerWithKyc(
                                   name: _nameCtrl.text,
-                                  addressLabel: _addressCtrl.text,
+                                  addressLabel: _wardAddressCtrl.text,
                                   verificationSummary: _kycSummaryCtrl.text,
+                                );
+                              } else if (_isCreateMode) {
+                                await widget.repository.createAccount(
+                                  fullName: _nameCtrl.text,
+                                  role: widget.initialRole,
+                                  contact: _emailOrPhoneCtrl.text,
+                                  wardLabel: _wardAddressCtrl.text,
+                                  password: _passwordCtrl.text,
                                 );
                               } else {
                                 await widget.repository.signInRole(
-                                  role: _selectedRole,
+                                  role: widget.initialRole,
                                   email: _emailOrPhoneCtrl.text,
                                   password: _passwordCtrl.text,
                                 );
@@ -267,26 +262,45 @@ class _RoleAuthScreenState extends State<RoleAuthScreen> {
                                   : Icons.login_rounded,
                             ),
                             label: Text(
-                              isVolunteer && _isCreateMode
-                                  ? 'Submit Volunteer KYC for RWA Approval'
-                                  : _isCreateMode
-                                      ? 'Create Account & Continue'
-                                      : 'Sign In & Open Portal',
+                              _isCreateMode
+                                  ? (_isAdmin
+                                      ? 'Create Admin Account & Open Desktop'
+                                      : 'Create Family Account & Open App')
+                                  : (_isAdmin
+                                      ? 'Sign In to Desktop Admin'
+                                      : 'Sign In to Family Mobile App'),
                             ),
                           ),
-                          if (!isAdmin) ...[
-                            const SizedBox(height: 10),
-                            OutlinedButton.icon(
-                              onPressed: () => widget.repository.signInRole(
-                                role: _selectedRole,
-                              ),
-                              icon: const Icon(Icons.g_mobiledata_rounded, size: 30),
-                              label: const Text('Continue with Google (Demo)'),
-                            ),
-                          ],
                         ],
                       ),
                     ),
+                    const SizedBox(height: 16),
+
+                    if (roleAccounts.isNotEmpty) ...[
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          'Ready Accounts (${_isAdmin ? "Desktop Admin" : "Mobile Family"})',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...roleAccounts.map((acc) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: OutlinedButton.icon(
+                            onPressed: () =>
+                                widget.repository.switchToAccount(acc),
+                            icon: Icon(
+                              _isAdmin
+                                  ? Icons.admin_panel_settings_rounded
+                                  : Icons.family_restroom_rounded,
+                            ),
+                            label: Text('${acc.fullName} (${acc.contact})'),
+                          ),
+                        );
+                      }),
+                    ],
                   ],
                 ),
               ),

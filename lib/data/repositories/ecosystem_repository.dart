@@ -44,10 +44,39 @@ class EcosystemRepository extends ChangeNotifier {
   static const String _keyPendingOfflineMedSync = 'wecare_pending_med_sync';
   static const String _keyNeighboursJson = 'wecare_neighbours_json';
   static const String _keyGeminiApiKey = 'wecare_gemini_api_key';
+  static const String _keyAccountsJson = 'wecare_accounts_json';
 
   String _geminiApiKey = const String.fromEnvironment('GEMINI_API_KEY');
   AuthEntryStage _authStage = AuthEntryStage.welcome;
   String? _activeVolunteerKycId;
+  String _activeAccountId = 'acc_senior_narayanan';
+
+  final List<WeCareAccount> _accounts = <WeCareAccount>[
+    const WeCareAccount(
+      id: 'acc_senior_narayanan',
+      fullName: 'Narayanan (72)',
+      role: AppRole.senior,
+      contact: '+91 98450 00014',
+      wardLabel: 'House #14, Green Park, Ward 12',
+      subtitle: 'Senior Account • Mobile App (WECARE-W12-N14)',
+    ),
+    const WeCareAccount(
+      id: 'acc_family_meera',
+      fullName: 'Meera Nair',
+      role: AppRole.child,
+      contact: 'meera.care@greenpark.in',
+      wardLabel: 'Bengaluru • Daughter Caregiver',
+      subtitle: 'Family Member Account • Mobile App',
+    ),
+    const WeCareAccount(
+      id: 'acc_admin_ward12',
+      fullName: 'Suresh Nair & Aarav Sharma',
+      role: AppRole.admin,
+      contact: 'admin@ward12rwa.org',
+      wardLabel: 'Indiranagar Ward 12',
+      subtitle: 'Admin Account (Volunteer + RWA) • Desktop App',
+    ),
+  ];
 
   AppRole _activeRole = AppRole.senior;
   SeniorViewMode _seniorViewMode = SeniorViewMode.simple;
@@ -55,6 +84,7 @@ class EcosystemRepository extends ChangeNotifier {
   bool _isModeLocked = false;
   bool _extraLargeText = false;
   String _localeCode = 'en';
+  bool _showUpiSandboxTab = false;
 
   bool _checkedInToday = false;
   String _checkInTimeLabel = 'Pending morning check-in';
@@ -369,11 +399,22 @@ class EcosystemRepository extends ChangeNotifier {
   int get scheduledOfflineAlarmsCount => _medicineNotifications.scheduledCount;
 
   AppRole get activeRole => _activeRole;
+  List<WeCareAccount> get accounts => List.unmodifiable(_accounts);
+  WeCareAccount get activeAccount => _accounts.firstWhere(
+        (a) => a.id == _activeAccountId,
+        orElse: () => _accounts.firstWhere(
+          (a) => a.role == _activeRole,
+          orElse: () => _accounts.first,
+        ),
+      );
+  List<WeCareAccount> accountsForRole(AppRole role) =>
+      _accounts.where((a) => a.role == role).toList(growable: false);
   SeniorViewMode get seniorViewMode => _seniorViewMode;
   SeniorSubRoute get seniorSubRoute => _seniorSubRoute;
   bool get isModeLocked => _isModeLocked;
   bool get extraLargeText => _extraLargeText;
   String get localeCode => _localeCode;
+  bool get showUpiSandboxTab => _showUpiSandboxTab;
 
   bool get isVolunteerPendingApproval {
     if (_activeVolunteerKycId == null) return false;
@@ -512,6 +553,29 @@ class EcosystemRepository extends ChangeNotifier {
     if (savedGeminiKey != null && savedGeminiKey.trim().isNotEmpty) {
       _geminiApiKey = savedGeminiKey.trim();
     }
+
+    final accountsRaw = prefs.getString(_keyAccountsJson);
+    if (accountsRaw != null && accountsRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(accountsRaw) as List<dynamic>;
+        if (decoded.isNotEmpty) {
+          _accounts
+            ..clear()
+            ..addAll(
+              decoded.map(
+                (e) => WeCareAccount.fromJson(e as Map<String, dynamic>),
+              ),
+            );
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _persistAccounts() async {
+    await _prefs?.setString(
+      _keyAccountsJson,
+      jsonEncode(_accounts.map((a) => a.toJson()).toList()),
+    );
   }
 
   String get geminiApiKey => _geminiApiKey;
@@ -526,11 +590,23 @@ class EcosystemRepository extends ChangeNotifier {
     bool hasPendingConfirmation = false,
     String? pendingConfirmationSummary,
   }) {
+    final medsSummary = _medicines
+        .map((m) => '${m.name} at ${m.slotLabel} (${m.taken ? "taken" : "due"})')
+        .join('; ');
+    final nbrsSummary = _linkedNeighbours.map((n) => n.name).join(', ');
+    final partnersSummary =
+        _partners.map((p) => '${p.name} (${p.fixedRateLabel})').join(', ');
+
     return VoiceElderContext(
       seniorName: _medicalCard.seniorName,
       dueMedicinesCount: dueMedicinesCount,
       nextMedicineName: nextDueMedicine.name,
+      medicinesSummary: medsSummary,
+      neighboursSummary: nbrsSummary,
+      partnersSummary: partnersSummary,
       checkedInToday: _checkedInToday,
+      restingToday: _restingToday,
+      sosActive: _sosPhase != SosPhase.idle,
       localeCode: _localeCode,
       viewMode: _seniorViewMode,
       hasPendingConfirmation: hasPendingConfirmation,
@@ -598,8 +674,10 @@ class EcosystemRepository extends ChangeNotifier {
     required String emergencyContactName,
     required String emergencyContactPhone,
   }) async {
+    final seniorName =
+        name.trim().isEmpty ? _medicalCard.seniorName : name.trim();
     _medicalCard = _medicalCard.copyWith(
-      seniorName: name.trim().isEmpty ? _medicalCard.seniorName : name.trim(),
+      seniorName: seniorName,
       age: age,
       bloodGroup: bloodGroup,
       conditions: conditions,
@@ -624,6 +702,19 @@ class EcosystemRepository extends ChangeNotifier {
       );
       await _persistNeighbours();
     }
+    final accountId = 'acc_senior_${DateTime.now().millisecondsSinceEpoch}';
+    _accounts.add(
+      WeCareAccount(
+        id: accountId,
+        fullName: '$seniorName ($age)',
+        role: AppRole.senior,
+        contact: emergencyContactPhone,
+        wardLabel: address,
+        subtitle: 'Senior Account • Mobile App',
+      ),
+    );
+    _activeAccountId = accountId;
+    await _persistAccounts();
     _activeRole = AppRole.senior;
     _seniorSubRoute = SeniorSubRoute.home;
     _authStage = AuthEntryStage.authenticated;
@@ -643,6 +734,81 @@ class EcosystemRepository extends ChangeNotifier {
     );
   }
 
+  Future<void> switchToAccount(WeCareAccount account) async {
+    _activeAccountId = account.id;
+    _activeRole = account.role;
+    _authStage = AuthEntryStage.authenticated;
+    if (account.role == AppRole.senior) {
+      _seniorSubRoute = SeniorSubRoute.home;
+    }
+    notifyListeners();
+  }
+
+  Future<WeCareAccount> createAccount({
+    required String fullName,
+    required AppRole role,
+    required String contact,
+    required String wardLabel,
+    String? password,
+    bool volunteerPendingKyc = false,
+  }) async {
+    final trimmedName = fullName.trim().isEmpty
+        ? (role == AppRole.child ? 'Family Caregiver' : 'Ward Admin')
+        : fullName.trim();
+    final trimmedContact = contact.trim();
+    final trimmedWard =
+        wardLabel.trim().isEmpty ? 'Indiranagar Ward 12' : wardLabel.trim();
+
+    if (_supabase.isConnected &&
+        trimmedContact.contains('@') &&
+        password != null &&
+        password.trim().isNotEmpty) {
+      await _supabase.signUpWithEmail(
+        email: trimmedContact,
+        password: password,
+        fullName: trimmedName,
+        role: role == AppRole.admin ? 'rwa_admin' : role.name,
+      );
+    }
+
+    final id = 'acc_${role.name}_${DateTime.now().millisecondsSinceEpoch}';
+    final account = WeCareAccount(
+      id: id,
+      fullName: trimmedName,
+      role: role,
+      contact: trimmedContact,
+      wardLabel: trimmedWard,
+      subtitle: role == AppRole.child
+          ? 'Family Member Account • Mobile App'
+          : role == AppRole.admin
+              ? 'Admin Account (Volunteer + RWA) • Desktop App'
+              : 'Senior Account • Mobile App',
+      approved: !volunteerPendingKyc,
+    );
+    _accounts.add(account);
+    _activeAccountId = id;
+    await _persistAccounts();
+
+    if (volunteerPendingKyc) {
+      final kycId = 'kyc_${DateTime.now().millisecondsSinceEpoch}';
+      final candidate = VolunteerKycCandidate(
+        id: kycId,
+        name: trimmedName,
+        roleLabel: 'Volunteer & Community Admin • Silver Wisdom & Escort Hub',
+        addressLabel: trimmedWard,
+        verificationSummary: 'Submitted via Admin Account Registration',
+        approved: false,
+      );
+      _kycCandidates.insert(0, candidate);
+      _activeVolunteerKycId = kycId;
+    }
+
+    _activeRole = role;
+    _authStage = AuthEntryStage.authenticated;
+    notifyListeners();
+    return account;
+  }
+
   Future<void> signInRole({
     required AppRole role,
     String? email,
@@ -650,6 +816,19 @@ class EcosystemRepository extends ChangeNotifier {
   }) async {
     if (email != null && password != null && _supabase.isConnected) {
       await _supabase.signInWithEmail(email: email, password: password);
+    }
+    final matching = accountsForRole(role);
+    if (email != null && email.trim().isNotEmpty && matching.isNotEmpty) {
+      final byContact = matching.where(
+        (a) => a.contact.toLowerCase() == email.trim().toLowerCase(),
+      );
+      if (byContact.isNotEmpty) {
+        _activeAccountId = byContact.first.id;
+      } else {
+        _activeAccountId = matching.first.id;
+      }
+    } else if (matching.isNotEmpty) {
+      _activeAccountId = matching.first.id;
     }
     _activeRole = role;
     _authStage = AuthEntryStage.authenticated;
@@ -665,14 +844,28 @@ class EcosystemRepository extends ChangeNotifier {
     final candidate = VolunteerKycCandidate(
       id: id,
       name: name.trim(),
-      roleLabel: 'Youth Volunteer • Silver Wisdom & Escort Companion',
+      roleLabel: 'Volunteer & Community Admin • Silver Wisdom & Escort Hub',
       addressLabel: addressLabel.trim(),
       verificationSummary: verificationSummary.trim(),
       approved: false,
     );
     _kycCandidates.insert(0, candidate);
     _activeVolunteerKycId = id;
-    _activeRole = AppRole.volunteer;
+    final accId = 'acc_admin_${DateTime.now().millisecondsSinceEpoch}';
+    _accounts.add(
+      WeCareAccount(
+        id: accId,
+        fullName: candidate.name,
+        role: AppRole.admin,
+        contact: 'volunteer@ward12rwa.org',
+        wardLabel: candidate.addressLabel,
+        subtitle: 'Admin Account (Pending RWA KYC) • Desktop App',
+        approved: false,
+      ),
+    );
+    _activeAccountId = accId;
+    await _persistAccounts();
+    _activeRole = AppRole.admin;
     _authStage = AuthEntryStage.authenticated;
     notifyListeners();
     await _supabase.insertVolunteerKyc({
@@ -691,6 +884,10 @@ class EcosystemRepository extends ChangeNotifier {
     }
     _activeRole = role;
     _authStage = AuthEntryStage.authenticated;
+    final matching = accountsForRole(role);
+    if (matching.isNotEmpty) {
+      _activeAccountId = matching.first.id;
+    }
     if (role == AppRole.senior) {
       _seniorSubRoute = SeniorSubRoute.home;
     }
@@ -700,6 +897,12 @@ class EcosystemRepository extends ChangeNotifier {
   void setSeniorSubRoute(SeniorSubRoute route) {
     if (_seniorSubRoute == route) return;
     _seniorSubRoute = route;
+    notifyListeners();
+  }
+
+  void setShowUpiSandboxTab(bool showUpi) {
+    if (_showUpiSandboxTab == showUpi) return;
+    _showUpiSandboxTab = showUpi;
     notifyListeners();
   }
 
@@ -1121,14 +1324,26 @@ class EcosystemRepository extends ChangeNotifier {
   void approveKycCandidate(String candidateId) {
     final index = _kycCandidates.indexWhere((c) => c.id == candidateId);
     if (index == -1) return;
-    _kycCandidates[index] = _kycCandidates[index].copyWith(approved: true);
+    final cand = _kycCandidates[index].copyWith(approved: true);
+    _kycCandidates[index] = cand;
+    for (var i = 0; i < _accounts.length; i++) {
+      if (_accounts[i].role == AppRole.admin &&
+          _accounts[i].fullName == cand.name &&
+          !_accounts[i].approved) {
+        _accounts[i] = _accounts[i].copyWith(
+          approved: true,
+          subtitle: 'Admin Account (Volunteer + RWA) • Desktop App',
+        );
+      }
+    }
     notifyListeners();
+    _persistAccounts();
     _supabase.insertVolunteerKyc({
       'id': candidateId,
-      'name': _kycCandidates[index].name,
-      'role_label': _kycCandidates[index].roleLabel,
-      'address_label': _kycCandidates[index].addressLabel,
-      'verification_summary': _kycCandidates[index].verificationSummary,
+      'name': cand.name,
+      'role_label': cand.roleLabel,
+      'address_label': cand.addressLabel,
+      'verification_summary': cand.verificationSummary,
       'approved': true,
     });
   }
@@ -1138,9 +1353,10 @@ class EcosystemRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Executes low-risk Voice Mitr actions directly, or returns after
-  /// explicit 1-step confirmation in the UI.
-  Future<void> executeConfirmedVoicePlan(
+  /// Executes Jozz voice actions across every feature of WeCare and device contacts.
+  /// Returns an optional dynamic spoken status override (for contact lookup or
+  /// live Scam Shield analysis results).
+  Future<String?> executeConfirmedVoicePlan(
     VoiceIntentPlan plan, {
     ExternalLaunchService? launchService,
   }) async {
@@ -1148,61 +1364,362 @@ class EcosystemRepository extends ChangeNotifier {
       case VoiceActionType.none:
       case VoiceActionType.confirmPending:
       case VoiceActionType.cancelPending:
-        return;
+      case VoiceActionType.sleepAssistant:
+        return null;
+      case VoiceActionType.goHome:
+        setActiveRole(AppRole.senior);
+        setSeniorSubRoute(SeniorSubRoute.home);
+        return null;
       case VoiceActionType.openMedicalCard:
+      case VoiceActionType.readMedicineSchedule:
         setActiveRole(AppRole.senior);
         setSeniorSubRoute(SeniorSubRoute.medicines);
-        return;
+        return null;
       case VoiceActionType.openScamShield:
+        setShowUpiSandboxTab(false);
         setActiveRole(AppRole.senior);
         setSeniorSubRoute(SeniorSubRoute.safeDigitalHelper);
-        return;
+        return null;
+      case VoiceActionType.openUpiPractice:
+        setShowUpiSandboxTab(true);
+        setActiveRole(AppRole.senior);
+        setSeniorSubRoute(SeniorSubRoute.safeDigitalHelper);
+        return null;
       case VoiceActionType.openSilverWisdom:
         setActiveRole(AppRole.senior);
         setSeniorSubRoute(SeniorSubRoute.silverWisdom);
-        return;
+        return null;
       case VoiceActionType.openServices:
         setActiveRole(AppRole.senior);
         setSeniorSubRoute(SeniorSubRoute.services);
-        return;
+        return null;
       case VoiceActionType.markMorningMedicineTaken:
         markNextMedicineTaken();
-        return;
+        return null;
+      case VoiceActionType.markSpecificMedicineTaken:
+        final med = _findMatchingMedicine(plan.targetName);
+        if (med.taken) {
+          return '${med.name} at ${med.slotLabel} is already marked as taken today, ${_medicalCard.seniorName}.';
+        }
+        toggleMedicineTaken(med.id);
+        return 'Done, ${_medicalCard.seniorName}! I marked ${med.name} (${med.slotLabel}) as taken and notified Meera.';
+      case VoiceActionType.requestMedicineRefill:
+        final med = _findMatchingMedicine(plan.targetName);
+        requestMedicineRefill(med.id);
+        return 'Refill request for ${med.name} sent to Sree Krishna Pharmacy.';
       case VoiceActionType.logWellnessGood:
         await logWellnessGood();
-        return;
+        return null;
+      case VoiceActionType.setMood:
+        final rawMood = (plan.targetName ?? '').toLowerCase();
+        if (rawMood.contains('lonely')) {
+          setMood(MoodOption.lonely);
+        } else if (rawMood.contains('okay')) {
+          setMood(MoodOption.okay);
+        } else {
+          setMood(MoodOption.happy);
+        }
+        return null;
       case VoiceActionType.switchLanguage:
         if (plan.targetLocaleCode != null) {
           await setLocaleCode(plan.targetLocaleCode!);
         }
-        return;
+        return null;
       case VoiceActionType.switchMode:
         if (plan.targetViewMode != null) {
           await setSeniorViewMode(plan.targetViewMode!, bypassLock: true);
         }
-        return;
+        return null;
+      case VoiceActionType.switchRole:
+        final rawRole = (plan.targetName ?? '').toLowerCase();
+        if (rawRole.contains('child') || rawRole.contains('family')) {
+          setActiveRole(AppRole.child);
+        } else if (rawRole.contains('admin') || rawRole.contains('rwa')) {
+          setActiveRole(AppRole.admin);
+        } else {
+          setActiveRole(AppRole.senior);
+        }
+        return null;
       case VoiceActionType.requestPlumberConfirm:
         final plumber = _partners.firstWhere(
           (p) => p.id == 'partner_plumber',
           orElse: () => _partners.first,
         );
         requestService(
-          title: 'Kitchen Tap Leak Repair (Voice Mitr)',
+          title: 'Kitchen Tap Leak Repair (Jozz Voice)',
           partner: plumber,
           paymentOption: PaymentOption.childPaysRemotely,
           escortRequested: true,
         );
-        return;
+        return null;
+      case VoiceActionType.requestServiceConfirm:
+        final partner = _findMatchingPartner(plan.targetName);
+        requestService(
+          title: '${partner.category} (Jozz Voice)',
+          partner: partner,
+          paymentOption: PaymentOption.childPaysRemotely,
+          escortRequested: true,
+        );
+        return 'Booked ${partner.name} (${partner.fixedRateLabel}) with Meera notified.';
+      case VoiceActionType.toggleRestingToday:
+        if (plan.targetBool != null) {
+          _restingToday = plan.targetBool!;
+          notifyListeners();
+          await _prefs?.setBool(_keyRestingToday, _restingToday);
+        } else {
+          await toggleRestingToday();
+        }
+        return null;
+      case VoiceActionType.toggleWisdomOffer:
+        final offer = _findMatchingWisdomOffer(plan.targetName);
+        if (offer != null) {
+          toggleWisdomOffer(offer.id);
+          setActiveRole(AppRole.senior);
+          setSeniorSubRoute(SeniorSubRoute.silverWisdom);
+        }
+        return null;
+      case VoiceActionType.rsvpCommunityEvent:
+        final evt = _findMatchingEvent(plan.targetName);
+        if (evt != null) {
+          if (!evt.rsvpJoined) {
+            toggleEventRsvp(evt.id);
+          }
+          setActiveRole(AppRole.senior);
+          setSeniorSubRoute(SeniorSubRoute.silverWisdom);
+          return 'You are joined for ${evt.title} (${evt.whenWhere})!';
+        }
+        return null;
+      case VoiceActionType.analyzeScamText:
+        final textToCheck = (plan.payloadText ?? plan.spokenReply).trim();
+        final result = runScamAnalysis(textToCheck);
+        setShowUpiSandboxTab(false);
+        setActiveRole(AppRole.senior);
+        setSeniorSubRoute(SeniorSubRoute.safeDigitalHelper);
+        return '${result.headline}. ${result.advice}';
       case VoiceActionType.triggerSos:
         triggerSosCountdown();
-        return;
+        return null;
+      case VoiceActionType.cancelSos:
+        if (_sosPhase == SosPhase.countdown) {
+          cancelSos();
+        } else if (_sosPhase == SosPhase.active) {
+          resolveSos();
+        }
+        return null;
+      case VoiceActionType.toggleSiren:
+        if (plan.targetBool != null) {
+          _sirenMuted = plan.targetBool!;
+          notifyListeners();
+        } else {
+          toggleSirenMuted();
+        }
+        return null;
       case VoiceActionType.callDaughter:
         await launchService?.callPhone(_medicalCard.emergencyContactPhone);
-        return;
+        return null;
       case VoiceActionType.callPrimaryNeighbour:
         await launchService?.callPhone(primaryNeighbour.phone);
-        return;
+        return null;
+      case VoiceActionType.callContact:
+        return _callNamedContact(plan.targetName, launchService);
+      case VoiceActionType.whatsAppContact:
+        return _whatsAppNamedContact(
+          plan.targetName,
+          plan.payloadText,
+          launchService,
+        );
     }
+  }
+
+  MedicineItem _findMatchingMedicine(String? query) {
+    final lower = (query ?? '').toLowerCase();
+    if (lower.isNotEmpty) {
+      for (final med in _medicines) {
+        final nameLower = med.name.toLowerCase();
+        final slotLower = med.slotLabel.toLowerCase();
+        if (lower.contains('vitamin') && nameLower.contains('vitamin')) {
+          return med;
+        }
+        if ((lower.contains('sugar') ||
+                lower.contains('metformin') ||
+                lower.contains('evening') ||
+                lower.contains('night')) &&
+            (nameLower.contains('sugar') ||
+                nameLower.contains('metformin') ||
+                nameLower.contains('evening'))) {
+          return med;
+        }
+        if ((lower.contains('bp') ||
+                lower.contains('amlodipine') ||
+                lower.contains('morning')) &&
+            (nameLower.contains('bp') ||
+                nameLower.contains('amlodipine') ||
+                nameLower.contains('morning'))) {
+          return med;
+        }
+        for (final token in lower.split(RegExp(r'\s+'))) {
+          if (token.length >= 4 &&
+              (nameLower.contains(token) || slotLower.contains(token))) {
+            return med;
+          }
+        }
+      }
+    }
+    return nextDueMedicine;
+  }
+
+  ServicePartner _findMatchingPartner(String? query) {
+    final lower = (query ?? '').toLowerCase();
+    if (lower.contains('grocer') ||
+        lower.contains('tiffin') ||
+        lower.contains('meal') ||
+        lower.contains('food') ||
+        lower.contains('kirana')) {
+      return _partners.firstWhere(
+        (p) => p.id == 'partner_groceries',
+        orElse: () => _partners.first,
+      );
+    }
+    if (lower.contains('auto') ||
+        lower.contains('cab') ||
+        lower.contains('ride') ||
+        lower.contains('ramesh')) {
+      return _partners.firstWhere(
+        (p) => p.id == 'partner_auto',
+        orElse: () => _partners.first,
+      );
+    }
+    if (lower.contains('pharmac') || lower.contains('medicine')) {
+      return _partners.firstWhere(
+        (p) => p.id == 'partner_pharmacy',
+        orElse: () => _partners.first,
+      );
+    }
+    return _partners.firstWhere(
+      (p) => p.id == 'partner_plumber',
+      orElse: () => _partners.first,
+    );
+  }
+
+  SilverWisdomOffer? _findMatchingWisdomOffer(String? query) {
+    if (_wisdomOffers.isEmpty) return null;
+    final lower = (query ?? '').toLowerCase();
+    for (final offer in _wisdomOffers) {
+      for (final token in lower.split(RegExp(r'\s+'))) {
+        if (token.length >= 4 && offer.title.toLowerCase().contains(token)) {
+          return offer;
+        }
+      }
+    }
+    return _wisdomOffers.first;
+  }
+
+  CommunityEvent? _findMatchingEvent(String? query) {
+    if (_communityEvents.isEmpty) return null;
+    final lower = (query ?? '').toLowerCase();
+    for (final evt in _communityEvents) {
+      if (lower.contains('eye') && evt.title.toLowerCase().contains('eye')) {
+        return evt;
+      }
+      if ((lower.contains('tea') || lower.contains('laughter')) &&
+          evt.title.toLowerCase().contains('tea')) {
+        return evt;
+      }
+    }
+    return _communityEvents.first;
+  }
+
+  Future<String?> _callNamedContact(
+    String? rawQuery,
+    ExternalLaunchService? launchService,
+  ) async {
+    final query = (rawQuery ?? '').trim();
+    final lower = query.toLowerCase();
+
+    if (lower.contains('108') || lower.contains('ambulance')) {
+      await launchService?.callPhone('108');
+      return 'Calling ambulance 108 right now.';
+    }
+    if (lower.contains('112') || lower.contains('police')) {
+      await launchService?.callPhone('112');
+      return 'Calling emergency helpline 112 right now.';
+    }
+    if (lower.contains('meera') || lower.contains('daughter')) {
+      await launchService?.callPhone(_medicalCard.emergencyContactPhone);
+      return 'Calling your daughter Meera right now.';
+    }
+    for (final nbr in _linkedNeighbours) {
+      final firstName = nbr.name.split(' ').first.toLowerCase();
+      if (lower.contains(firstName)) {
+        await launchService?.callPhone(nbr.phone);
+        return 'Calling your neighbour ${nbr.name} right now.';
+      }
+    }
+    for (final partner in _partners) {
+      final pLower = partner.name.toLowerCase();
+      if (pLower.contains(lower) ||
+          (lower.contains('plumber') && partner.id == 'partner_plumber') ||
+          (lower.contains('pharmac') && partner.id == 'partner_pharmacy') ||
+          (lower.contains('auto') && partner.id == 'partner_auto') ||
+          (lower.contains('kirana') && partner.id == 'partner_groceries')) {
+        await launchService?.callPhone(partner.phone);
+        return 'Calling ${partner.name} right now.';
+      }
+    }
+
+    if (RegExp(r'^[+0-9\s-]{6,}$').hasMatch(query)) {
+      await launchService?.callPhone(query);
+      return 'Calling $query right now.';
+    }
+
+    final deviceMatches = await launchService?.searchContacts(query) ?? const [];
+    if (deviceMatches.isNotEmpty) {
+      final match = deviceMatches.first;
+      await launchService?.callPhone(match.phone);
+      return 'Calling ${match.name} from your contacts right now.';
+    }
+
+    return 'I could not find "$query" in your contacts yet. You can say Call Meera, Call Rajesh, or grant Contacts permission when asked.';
+  }
+
+  Future<String?> _whatsAppNamedContact(
+    String? rawQuery,
+    String? body,
+    ExternalLaunchService? launchService,
+  ) async {
+    final query = (rawQuery ?? 'meera').trim();
+    final lower = query.toLowerCase();
+    String targetName = 'Meera';
+    String targetPhone = _medicalCard.emergencyContactPhone;
+
+    if (!lower.contains('meera') && !lower.contains('daughter')) {
+      var matched = false;
+      for (final nbr in _linkedNeighbours) {
+        if (lower.contains(nbr.name.split(' ').first.toLowerCase())) {
+          targetName = nbr.name;
+          targetPhone = nbr.phone;
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        final deviceMatches =
+            await launchService?.searchContacts(query) ?? const [];
+        if (deviceMatches.isNotEmpty) {
+          targetName = deviceMatches.first.name;
+          targetPhone = deviceMatches.first.phone;
+        }
+      }
+    }
+
+    final message = (body != null && body.trim().isNotEmpty)
+        ? body.trim()
+        : 'Hi $targetName, this is ${_medicalCard.seniorName}. I am doing well!';
+    await launchService?.openWhatsApp(
+      phoneNumber: targetPhone,
+      message: message,
+    );
+    return 'Opening WhatsApp message to $targetName.';
   }
 
   @override

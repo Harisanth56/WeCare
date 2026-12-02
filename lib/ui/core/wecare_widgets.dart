@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/jozz_assistant_controller.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
@@ -582,18 +583,86 @@ class _ModeChoiceCard extends StatelessWidget {
   }
 }
 
-/// Persistent floating Voice Mitr bottom bar pinned across Senior screens.
+/// Persistent floating Jozz hands-free bar pinned across Senior screens.
 class PersistentVoiceMitrBar extends StatelessWidget {
   const PersistentVoiceMitrBar({
     super.key,
     required this.onOpenVoiceMitr,
+    this.jozzController,
   });
 
   final VoidCallback onOpenVoiceMitr;
+  final JozzAssistantController? jozzController;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final controller = jozzController;
+
+    if (controller == null) {
+      return _buildBar(
+        context: context,
+        label: l10n.tapToSpeak,
+        isAwake: false,
+        isPaused: false,
+        isSpeaking: false,
+        onTogglePause: null,
+      );
+    }
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, controller.speechService]),
+      builder: (context, _) {
+        final speech = controller.speechService;
+        final isAwake = controller.isAwake;
+        final isPaused = controller.isPaused;
+        final isSpeaking = speech.isSpeaking;
+        final isBusy = controller.isBusy;
+        final partial = controller.partialTranscript;
+
+        String label;
+        if (isPaused) {
+          label = 'Jozz Paused • Tap Mic to Resume';
+        } else if (isBusy) {
+          label = 'Jozz is thinking...';
+        } else if (isSpeaking) {
+          label = 'Jozz is speaking... (Tap to view)';
+        } else if (isAwake && partial.isNotEmpty) {
+          label = 'Jozz: "$partial"';
+        } else if (isAwake) {
+          label = 'Jozz is listening... speak naturally';
+        } else if (partial.isNotEmpty) {
+          label = 'Hearing: "$partial"';
+        } else {
+          label = 'Say "Hey Jozz" • Hands-Free Active';
+        }
+
+        return _buildBar(
+          context: context,
+          label: label,
+          isAwake: isAwake,
+          isPaused: isPaused,
+          isSpeaking: isSpeaking,
+          onTogglePause: controller.togglePaused,
+        );
+      },
+    );
+  }
+
+  Widget _buildBar({
+    required BuildContext context,
+    required String label,
+    required bool isAwake,
+    required bool isPaused,
+    required bool isSpeaking,
+    required VoidCallback? onTogglePause,
+  }) {
+    final bgColor = isPaused
+        ? WeCareColors.calmIndigo
+        : (isAwake || isSpeaking)
+            ? WeCareColors.deepSageAccessible
+            : WeCareColors.terracottaDark;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       decoration: const BoxDecoration(
@@ -604,42 +673,88 @@ class PersistentVoiceMitrBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: onOpenVoiceMitr,
-            style: ElevatedButton.styleFrom(
-              minimumSize: const Size(double.infinity, 56),
-              backgroundColor: WeCareColors.terracottaDark,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+        child: Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: onOpenVoiceMitr,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 56),
+                  backgroundColor: bgColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                icon: Icon(
+                  isSpeaking
+                      ? Icons.volume_up_rounded
+                      : isAwake
+                          ? Icons.graphic_eq_rounded
+                          : Icons.mic_rounded,
+                  size: 26,
+                ),
+                label: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ),
-            icon: const Icon(Icons.mic_rounded, size: 28),
-            label: Text(
-              l10n.tapToSpeak,
-              style: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
+            if (onTogglePause != null) ...[
+              const SizedBox(width: 8),
+              Semantics(
+                button: true,
+                label: isPaused
+                    ? 'Resume Jozz hands-free listening'
+                    : 'Pause Jozz hands-free listening',
+                excludeSemantics: true,
+                child: SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: OutlinedButton(
+                    onPressed: onTogglePause,
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      side: BorderSide(color: bgColor, width: 1.75),
+                      foregroundColor: bgColor,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: Icon(
+                      isPaused ? Icons.mic_off_rounded : Icons.hearing_rounded,
+                      size: 26,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            ],
+          ],
         ),
       ),
     );
   }
 }
 
-/// Opens the interactive Agentic Voice Mitr sheet with hands-free live
-/// listening, conversational chat memory, and 1-step verbal/tap confirmation.
+/// Opens the interactive Agentic Jozz sheet with hands-free live listening,
+/// conversational chat memory, and 1-step verbal/tap confirmation.
 Future<void> showVoiceMitrSheet({
   required BuildContext context,
   required EcosystemRepository repository,
   required VoiceIntentService intentService,
   required VoiceSpeechService speechService,
   ExternalLaunchService? launchService,
+  JozzAssistantController? jozzController,
 }) async {
+  if (jozzController != null && !jozzController.isAwake) {
+    // Greet immediately by name when opened via tap.
+    jozzController.wakeWithGreeting();
+  }
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -652,10 +767,14 @@ Future<void> showVoiceMitrSheet({
       intentService: intentService,
       speechService: speechService,
       launchService: launchService,
+      jozzController: jozzController,
     ),
   );
-  await speechService.stopListening();
-  await speechService.stopSpeaking();
+  // Only stop mic on close if there is no global hands-free Jozz controller.
+  if (jozzController == null) {
+    await speechService.stopListening();
+    await speechService.stopSpeaking();
+  }
 }
 
 class _VoiceMitrSheetBody extends StatefulWidget {
@@ -664,12 +783,14 @@ class _VoiceMitrSheetBody extends StatefulWidget {
     required this.intentService,
     required this.speechService,
     this.launchService,
+    this.jozzController,
   });
 
   final EcosystemRepository repository;
   final VoiceIntentService intentService;
   final VoiceSpeechService speechService;
   final ExternalLaunchService? launchService;
+  final JozzAssistantController? jozzController;
 
   @override
   State<_VoiceMitrSheetBody> createState() => _VoiceMitrSheetBodyState();
@@ -677,38 +798,39 @@ class _VoiceMitrSheetBody extends StatefulWidget {
 
 class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
   final TextEditingController _controller = TextEditingController();
-  final List<VoiceChatTurn> _messages = <VoiceChatTurn>[];
-  VoiceIntentPlan? _pendingPlan;
-  bool _busy = false;
+  final List<VoiceChatTurn> _fallbackMessages = <VoiceChatTurn>[];
+  VoiceIntentPlan? _fallbackPendingPlan;
+  bool _fallbackBusy = false;
   bool _handsFreeLoop = true;
   bool _micAvailable = true;
 
   static const _quickChips = <String>[
+    'What is my medicine schedule?',
+    'Call my daughter Meera',
     'My kitchen tap is leaking, send a plumber',
     'I took my morning medicine',
-    'Tell my daughter I am doing good',
-    'Where is my medical card?',
+    'Tell me a joke',
     'Check an SMS scam',
-    'Make it simpler',
   ];
 
   @override
   void initState() {
     super.initState();
-    final name = widget.repository.medicalCard.seniorName;
-    _messages.add(
-      VoiceChatTurn(
-        isUser: false,
-        text:
-            'Namaste $name! I am your Voice Mitr friend. Just speak naturally—no need to press record—or tap a phrase below.',
-        usedGemini: widget.intentService.hasGeminiKey,
-      ),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _handsFreeLoop) {
-        _startLiveListening();
-      }
-    });
+    if (widget.jozzController == null) {
+      final name = widget.repository.medicalCard.seniorName;
+      _fallbackMessages.add(
+        VoiceChatTurn(
+          isUser: false,
+          text: VoiceIntentService.buildWakeGreeting(name),
+          usedGemini: widget.intentService.hasGeminiKey,
+        ),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _handsFreeLoop) {
+          _startFallbackLiveListening();
+        }
+      });
+    }
   }
 
   @override
@@ -717,8 +839,8 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
     super.dispose();
   }
 
-  Future<void> _startLiveListening() async {
-    if (!mounted || _busy || widget.speechService.isListening) return;
+  Future<void> _startFallbackLiveListening() async {
+    if (!mounted || _fallbackBusy || widget.speechService.isListening) return;
     final started = await widget.speechService.startHandsFreeListening(
       localeCode: widget.repository.localeCode,
       onPartialResult: (words) {
@@ -738,17 +860,24 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
   }
 
   Future<void> _confirmPendingPlan({String? customSpokenReply}) async {
-    final plan = _pendingPlan;
+    final jozz = widget.jozzController;
+    if (jozz != null) {
+      await jozz.confirmPendingFromUi();
+      return;
+    }
+    final plan = _fallbackPendingPlan;
     if (plan == null) return;
-    await widget.repository.executeConfirmedVoicePlan(
+    final overrideReply = await widget.repository.executeConfirmedVoicePlan(
       plan,
       launchService: widget.launchService,
     );
-    final reply = customSpokenReply ?? 'Done! Your request has been sent safely.';
+    final reply = overrideReply ??
+        customSpokenReply ??
+        'Done! Your request has been sent safely.';
     if (!mounted) return;
     setState(() {
-      _pendingPlan = null;
-      _messages.add(VoiceChatTurn(isUser: false, text: reply));
+      _fallbackPendingPlan = null;
+      _fallbackMessages.add(VoiceChatTurn(isUser: false, text: reply));
     });
     await widget.speechService.speakAndWait(
       reply,
@@ -757,12 +886,18 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
   }
 
   Future<void> _cancelPendingPlan({String? customSpokenReply}) async {
-    if (_pendingPlan == null) return;
-    final reply = customSpokenReply ?? 'No problem at all—cancelled. Nothing was sent.';
+    final jozz = widget.jozzController;
+    if (jozz != null) {
+      await jozz.cancelPendingFromUi();
+      return;
+    }
+    if (_fallbackPendingPlan == null) return;
+    final reply =
+        customSpokenReply ?? 'No problem at all—cancelled. Nothing was sent.';
     if (!mounted) return;
     setState(() {
-      _pendingPlan = null;
-      _messages.add(VoiceChatTurn(isUser: false, text: reply));
+      _fallbackPendingPlan = null;
+      _fallbackMessages.add(VoiceChatTurn(isUser: false, text: reply));
     });
     await widget.speechService.speakAndWait(
       reply,
@@ -772,20 +907,28 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
 
   Future<void> _submitUtterance(String text) async {
     final cleaned = text.trim();
-    if (cleaned.isEmpty || _busy) return;
+    if (cleaned.isEmpty) return;
 
+    final jozz = widget.jozzController;
+    if (jozz != null) {
+      _controller.clear();
+      await jozz.handleSpokenInput(cleaned, bypassWakeCheck: true);
+      return;
+    }
+
+    if (_fallbackBusy) return;
     await widget.speechService.stopListening();
     if (!mounted) return;
 
     setState(() {
-      _busy = true;
+      _fallbackBusy = true;
       _controller.clear();
-      _messages.add(VoiceChatTurn(isUser: true, text: cleaned));
+      _fallbackMessages.add(VoiceChatTurn(isUser: true, text: cleaned));
     });
 
     final elderContext = widget.repository.buildVoiceContext(
-      hasPendingConfirmation: _pendingPlan != null,
-      pendingConfirmationSummary: _pendingPlan?.confirmLabel,
+      hasPendingConfirmation: _fallbackPendingPlan != null,
+      pendingConfirmationSummary: _fallbackPendingPlan?.confirmLabel,
     );
     final plan = await widget.intentService.resolveIntent(
       cleaned,
@@ -795,60 +938,66 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
     if (!mounted) return;
 
     if (plan.actionType == VoiceActionType.confirmPending &&
-        _pendingPlan != null) {
-      setState(() => _busy = false);
+        _fallbackPendingPlan != null) {
+      setState(() => _fallbackBusy = false);
       await _confirmPendingPlan(customSpokenReply: plan.spokenReply);
       if (mounted && _handsFreeLoop && _micAvailable) {
-        await _startLiveListening();
+        await _startFallbackLiveListening();
       }
       return;
     }
 
     if (plan.actionType == VoiceActionType.cancelPending &&
-        _pendingPlan != null) {
-      setState(() => _busy = false);
+        _fallbackPendingPlan != null) {
+      setState(() => _fallbackBusy = false);
       await _cancelPendingPlan(customSpokenReply: plan.spokenReply);
       if (mounted && _handsFreeLoop && _micAvailable) {
-        await _startLiveListening();
+        await _startFallbackLiveListening();
       }
       return;
     }
 
+    String? overrideReply;
     if (!plan.requiresConfirmation) {
-      await widget.repository.executeConfirmedVoicePlan(
+      overrideReply = await widget.repository.executeConfirmedVoicePlan(
         plan,
         launchService: widget.launchService,
       );
     }
 
     if (!mounted) return;
+    final reply = overrideReply ?? plan.spokenReply;
     setState(() {
-      _busy = false;
-      _messages.add(
+      _fallbackBusy = false;
+      _fallbackMessages.add(
         VoiceChatTurn(
           isUser: false,
-          text: plan.spokenReply,
+          text: reply,
           usedGemini: plan.usedGemini,
         ),
       );
-      _pendingPlan = plan.requiresConfirmation ? plan : null;
+      _fallbackPendingPlan = plan.requiresConfirmation ? plan : null;
     });
 
     await widget.speechService.speakAndWait(
-      plan.spokenReply,
+      reply,
       localeCode: widget.repository.localeCode,
     );
 
-    // Automatically re-arm microphone after speaking for hands-free flow.
     if (mounted &&
         _handsFreeLoop &&
         _micAvailable &&
         plan.actionType != VoiceActionType.triggerSos) {
-      await _startLiveListening();
+      await _startFallbackLiveListening();
     }
   }
 
   Future<void> _toggleMic() async {
+    final jozz = widget.jozzController;
+    if (jozz != null) {
+      await jozz.togglePaused();
+      return;
+    }
     if (widget.speechService.isListening) {
       await widget.speechService.stopListening();
       return;
@@ -867,11 +1016,11 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
     if (!started && mounted) {
       setState(() {
         _micAvailable = false;
-        _messages.add(
+        _fallbackMessages.add(
           const VoiceChatTurn(
             isUser: false,
             text:
-                'Microphone is unavailable on this device—tap any phrase below or type to chat with me.',
+                'Microphone is unavailable on this device—tap any phrase below or type to chat with Jozz.',
           ),
         );
       });
@@ -880,9 +1029,40 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
 
   @override
   Widget build(BuildContext context) {
-    final visibleMessages = _messages.length > 4
-        ? _messages.sublist(_messages.length - 4)
-        : _messages;
+    final jozz = widget.jozzController;
+    if (jozz != null) {
+      return ListenableBuilder(
+        listenable: Listenable.merge([jozz, widget.speechService]),
+        builder: (context, _) => _buildSheetContent(
+          context: context,
+          messages: jozz.messages,
+          pendingPlan: jozz.pendingPlan,
+          busy: jozz.isBusy,
+          isAwake: jozz.isAwake,
+          isPaused: jozz.isPaused,
+        ),
+      );
+    }
+    return _buildSheetContent(
+      context: context,
+      messages: _fallbackMessages,
+      pendingPlan: _fallbackPendingPlan,
+      busy: _fallbackBusy,
+      isAwake: true,
+      isPaused: false,
+    );
+  }
+
+  Widget _buildSheetContent({
+    required BuildContext context,
+    required List<VoiceChatTurn> messages,
+    required VoiceIntentPlan? pendingPlan,
+    required bool busy,
+    required bool isAwake,
+    required bool isPaused,
+  }) {
+    final visibleMessages =
+        messages.length > 5 ? messages.sublist(messages.length - 5) : messages;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -913,7 +1093,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                       Semantics(
                         header: true,
                         child: const Text(
-                          'Voice Mitr Friend',
+                          'Jozz — Hands-Free AI Friend',
                           style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w700,
@@ -923,8 +1103,8 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                       ),
                       Text(
                         widget.intentService.hasGeminiKey
-                            ? 'Gemini Friend AI Active • Warm Neural Voice'
-                            : 'Friendly Offline Mode • Add free Gemini key in Family view',
+                            ? 'Say "Hey Jozz" anytime • Gemini AI + Offline Companion'
+                            : 'Say "Hey Jozz" anytime • Smart Offline Companion (\$0)',
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
@@ -950,7 +1130,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                 final listening = widget.speechService.isListening;
                 final speaking = widget.speechService.isSpeaking;
                 final liveWords = widget.speechService.liveTranscript;
-                if (!listening && !speaking && !_busy) {
+                if (!listening && !speaking && !busy && !isPaused) {
                   return const SizedBox.shrink();
                 }
                 return Semantics(
@@ -978,11 +1158,13 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                       children: [
                         ExcludeSemantics(
                           child: Icon(
-                            listening
-                                ? Icons.hearing_rounded
-                                : speaking
-                                    ? Icons.volume_up_rounded
-                                    : Icons.hourglass_top_rounded,
+                            isPaused
+                                ? Icons.mic_off_rounded
+                                : listening
+                                    ? Icons.hearing_rounded
+                                    : speaking
+                                        ? Icons.volume_up_rounded
+                                        : Icons.hourglass_top_rounded,
                             color: listening
                                 ? WeCareColors.terracottaDark
                                 : WeCareColors.deepSageAccessible,
@@ -992,13 +1174,17 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            listening
-                                ? (liveWords.isEmpty
-                                    ? 'Listening live... speak naturally, pause when done'
-                                    : '"$liveWords"')
-                                : speaking
-                                    ? 'Voice Mitr is speaking...'
-                                    : 'Thinking like a friend...',
+                            isPaused
+                                ? 'Jozz mic is paused. Tap Resume below to talk hands-free.'
+                                : listening
+                                    ? (liveWords.isEmpty
+                                        ? (isAwake
+                                            ? 'Jozz is listening... speak naturally'
+                                            : 'Standby: Say "Hey Jozz" to wake me up')
+                                        : '"$liveWords"')
+                                    : speaking
+                                        ? 'Jozz is speaking...'
+                                        : 'Jozz is thinking...',
                             style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w700,
@@ -1054,7 +1240,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                           ),
                         ),
                         child: Text(
-                          msg.isUser ? 'You: ${msg.text}' : msg.text,
+                          msg.isUser ? 'You: ${msg.text}' : 'Jozz: ${msg.text}',
                           style: const TextStyle(
                             fontSize: 18,
                             height: 1.4,
@@ -1073,7 +1259,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                     }
                     return bubble;
                   }),
-                  if (_pendingPlan != null) ...[
+                  if (pendingPlan != null) ...[
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 10,
@@ -1083,7 +1269,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                           onPressed: () => _confirmPendingPlan(),
                           icon: const Icon(Icons.check_rounded),
                           label: Text(
-                            _pendingPlan!.confirmLabel ?? 'Yes, Confirm',
+                            pendingPlan.confirmLabel ?? 'Yes, Confirm',
                           ),
                         ),
                         OutlinedButton(
@@ -1104,7 +1290,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                 return ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 56),
                   child: ActionChip(
-                    onPressed: _busy ? null : () => _submitUtterance(phrase),
+                    onPressed: busy ? null : () => _submitUtterance(phrase),
                     materialTapTargetSize: MaterialTapTargetSize.padded,
                     backgroundColor: WeCareColors.terracottaSoftBg,
                     side: const BorderSide(
@@ -1135,7 +1321,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                     controller: _controller,
                     style: const TextStyle(fontSize: 18),
                     decoration: const InputDecoration(
-                      labelText: 'Talk or type to Voice Mitr',
+                      labelText: 'Talk or type to Jozz',
                       hintText: 'Ask anything like a friend...',
                     ),
                     onSubmitted: _submitUtterance,
@@ -1144,13 +1330,13 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                 const SizedBox(width: 10),
                 Semantics(
                   button: true,
-                  label: 'Send message to Voice Mitr',
+                  label: 'Send message to Jozz',
                   excludeSemantics: true,
                   child: SizedBox(
                     height: 58,
                     child: ElevatedButton(
                       onPressed:
-                          _busy ? null : () => _submitUtterance(_controller.text),
+                          busy ? null : () => _submitUtterance(_controller.text),
                       child: const Icon(Icons.send_rounded, size: 24),
                     ),
                   ),
@@ -1165,19 +1351,27 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                 return ElevatedButton.icon(
                   onPressed: _toggleMic,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: listening
-                        ? WeCareColors.sosCrimsonDark
-                        : WeCareColors.terracottaDark,
+                    backgroundColor: isPaused
+                        ? WeCareColors.deepSageAccessible
+                        : listening
+                            ? WeCareColors.sosCrimsonDark
+                            : WeCareColors.terracottaDark,
                     minimumSize: const Size(double.infinity, 60),
                   ),
                   icon: Icon(
-                    listening ? Icons.pause_rounded : Icons.mic_rounded,
+                    isPaused
+                        ? Icons.mic_rounded
+                        : listening
+                            ? Icons.pause_rounded
+                            : Icons.mic_rounded,
                     size: 28,
                   ),
                   label: Text(
-                    listening
-                        ? 'Listening Live... Tap to Pause'
-                        : 'Start Hands-Free Live Talk',
+                    isPaused
+                        ? 'Resume Hands-Free "Hey Jozz"'
+                        : listening
+                            ? 'Listening Live... Tap to Pause'
+                            : 'Wake Jozz & Talk Live',
                   ),
                 );
               },
@@ -1191,17 +1385,18 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      child: FilterChip(
-                        selected: _handsFreeLoop,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                        onSelected: (v) {
-                          setState(() => _handsFreeLoop = v);
-                        },
-                        label: const Text('Auto-Listen After Reply'),
+                    if (widget.jozzController == null)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
+                        child: FilterChip(
+                          selected: _handsFreeLoop,
+                          materialTapTargetSize: MaterialTapTargetSize.padded,
+                          onSelected: (v) {
+                            setState(() => _handsFreeLoop = v);
+                          },
+                          label: const Text('Auto-Listen After Reply'),
+                        ),
                       ),
-                    ),
                     ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 56),
                       child: FilterChip(

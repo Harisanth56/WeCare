@@ -31,7 +31,10 @@ class VoiceSpeechService extends ChangeNotifier {
   List<Map<String, String>> _cachedVoices = <Map<String, String>>[];
   Map<String, String>? _preferredVoice;
   Completer<void>? _speakCompleter;
+  VoidCallback? _onSessionEnded;
+  bool _currentSessionSubmitted = false;
 
+  bool get platformEnabled => _enablePlatformPlugins;
   bool get isSpeaking => _isSpeaking;
   bool get isListening => _isListening;
   bool get slowClearSpeech => _slowClearSpeech;
@@ -242,11 +245,15 @@ class VoiceSpeechService extends ChangeNotifier {
   Future<bool> startHandsFreeListening({
     required ValueChanged<String> onPartialResult,
     required ValueChanged<String> onFinalResult,
+    VoidCallback? onSessionEnded,
     String localeCode = 'en',
   }) async {
     if (!_enablePlatformPlugins) {
       return false;
     }
+
+    _onSessionEnded = onSessionEnded;
+    _currentSessionSubmitted = false;
 
     try {
       await stopSpeaking();
@@ -257,6 +264,9 @@ class VoiceSpeechService extends ChangeNotifier {
               if (_isListening) {
                 _isListening = false;
                 notifyListeners();
+                if (!_currentSessionSubmitted) {
+                  _onSessionEnded?.call();
+                }
               }
             }
           },
@@ -264,6 +274,9 @@ class VoiceSpeechService extends ChangeNotifier {
             if (_isListening) {
               _isListening = false;
               notifyListeners();
+              if (!_currentSessionSubmitted) {
+                _onSessionEnded?.call();
+              }
             }
           },
         );
@@ -272,7 +285,6 @@ class VoiceSpeechService extends ChangeNotifier {
         return false;
       }
 
-      var submitted = false;
       _liveTranscript = '';
       _isListening = true;
       notifyListeners();
@@ -284,19 +296,21 @@ class VoiceSpeechService extends ChangeNotifier {
           listenMode: ListenMode.dictation,
           cancelOnError: false,
           listenFor: const Duration(seconds: 30),
-          pauseFor: const Duration(milliseconds: 1600),
+          pauseFor: const Duration(milliseconds: 1400),
         ),
         onResult: (result) {
           final words = result.recognizedWords.trim();
           _liveTranscript = words;
           notifyListeners();
           onPartialResult(words);
-          if (result.finalResult && !submitted) {
-            submitted = true;
+          if (result.finalResult && !_currentSessionSubmitted) {
+            _currentSessionSubmitted = true;
             _isListening = false;
             notifyListeners();
             if (words.isNotEmpty) {
               onFinalResult(words);
+            } else {
+              _onSessionEnded?.call();
             }
           }
         },
@@ -321,6 +335,7 @@ class VoiceSpeechService extends ChangeNotifier {
   }
 
   Future<void> stopListening() async {
+    _onSessionEnded = null;
     _isListening = false;
     _liveTranscript = '';
     notifyListeners();

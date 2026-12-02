@@ -119,11 +119,11 @@ class WelcomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
-              // Primary Card 1: Senior / Family
+              // Primary Card 1: Senior Account (Mobile App)
               _WelcomeRoleCard(
                 title: 'I Am a Senior Citizen',
                 subtitle:
-                    'Zero passwords • Scan Family QR or use your phone number',
+                    'Mobile App • Zero passwords via Family QR or phone number',
                 icon: Icons.elderly_rounded,
                 accentColor: WeCareColors.deepSageAccessible,
                 softBg: WeCareColors.sageSoftBg,
@@ -131,10 +131,11 @@ class WelcomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
+              // Primary Card 2: Family Member Account (Mobile App)
               _WelcomeRoleCard(
-                title: 'Family Caregiver (Child)',
+                title: 'Family Member Account',
                 subtitle:
-                    'Check daily wellness pulse, update medicines & pay bills safely',
+                    'Mobile App • Wellness pulse, remote medicines & UPI bills',
                 icon: Icons.family_restroom_rounded,
                 accentColor: WeCareColors.calmIndigo,
                 softBg: WeCareColors.indigoSoftBg,
@@ -142,19 +143,19 @@ class WelcomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
+              // Primary Card 3: Combined Volunteer & RWA Admin (Desktop App)
               _WelcomeRoleCard(
-                title: 'Youth Volunteer / Ward RWA',
+                title: 'Admin Account (Volunteer & RWA)',
                 subtitle:
-                    'Silver Wisdom skill exchange, safety escorts & Ward 12 Admin',
-                icon: Icons.verified_user_rounded,
+                    'Desktop App • Volunteer escorts, KYC & Ward 12 oversight',
+                icon: Icons.admin_panel_settings_rounded,
                 accentColor: WeCareColors.terracottaDark,
                 softBg: WeCareColors.terracottaSoftBg,
-                onTap: () =>
-                    repository.setAuthStage(AuthEntryStage.volunteerAuth),
+                onTap: () => repository.setAuthStage(AuthEntryStage.adminAuth),
               ),
               const SizedBox(height: 20),
 
-              // Subtle Presenter / Judge Shortcut
+              // Quick Account Switcher / Presenter Shortcut
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -168,7 +169,7 @@ class WelcomeScreen extends StatelessWidget {
                     Text(
                       repository.isSupabaseConnected
                           ? 'Cloud Sync: Connected to Supabase ✓'
-                          : 'Interactive Demo Mode • Offline Pill Alarms Ready',
+                          : '${repository.accounts.length} Ready Accounts • Offline Pill Alarms Ready',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 15,
@@ -185,7 +186,7 @@ class WelcomeScreen extends StatelessWidget {
                         OutlinedButton.icon(
                           onPressed: onOpenPresenterProfiles,
                           icon: const Icon(Icons.bolt_rounded),
-                          label: const Text('Quick Judge Demo'),
+                          label: const Text('Accounts & QR'),
                         ),
                         ElevatedButton.icon(
                           onPressed: () => repository.enterPresenterDemo(

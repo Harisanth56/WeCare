@@ -139,12 +139,12 @@ class SeniorSimpleScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                l10n.tapToSpeak,
+                                'Talk to Jozz (${l10n.tapToSpeak})',
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                               const SizedBox(height: 2),
                               const Text(
-                                'Handles medicines, plumber, groceries & scam checks by voice',
+                                'Just say "Hey Jozz" — calls contacts, checks medicines & controls the app hands-free',
                                 style: TextStyle(
                                   fontSize: 16,
                                   color: WeCareColors.inkMuted,
@@ -163,15 +163,15 @@ class SeniorSimpleScreen extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     _QuickVoicePill(
+                      label: '"Hey Jozz, call Meera"',
+                      onTap: onOpenVoiceMitr,
+                    ),
+                    _QuickVoicePill(
+                      label: '"Medicine schedule"',
+                      onTap: onOpenVoiceMitr,
+                    ),
+                    _QuickVoicePill(
                       label: '"My tap is leaking"',
-                      onTap: onOpenVoiceMitr,
-                    ),
-                    _QuickVoicePill(
-                      label: '"Check an SMS"',
-                      onTap: onOpenVoiceMitr,
-                    ),
-                    _QuickVoicePill(
-                      label: '"I took my pill"',
                       onTap: onOpenVoiceMitr,
                     ),
                   ],

@@ -24,7 +24,6 @@ class SafeDigitalHelperScreen extends StatefulWidget {
 
 class _SafeDigitalHelperScreenState extends State<SafeDigitalHelperScreen> {
   final TextEditingController _textController = TextEditingController();
-  bool _showUpiTab = false;
   String? _upiFeedback;
   bool _upiTrapRejected = false;
 
@@ -66,6 +65,7 @@ class _SafeDigitalHelperScreenState extends State<SafeDigitalHelperScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final result = widget.repository.lastScamAnalysis;
+    final showUpiTab = widget.repository.showUpiSandboxTab;
 
     return Column(
       children: [
@@ -89,12 +89,13 @@ class _SafeDigitalHelperScreenState extends State<SafeDigitalHelperScreen> {
                   runSpacing: 10,
                   children: [
                     ElevatedButton(
-                      onPressed: () => setState(() => _showUpiTab = false),
+                      onPressed: () =>
+                          widget.repository.setShowUpiSandboxTab(false),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: !_showUpiTab
+                        backgroundColor: !showUpiTab
                             ? WeCareColors.calmIndigo
                             : WeCareColors.cardWhite,
-                        foregroundColor: !_showUpiTab
+                        foregroundColor: !showUpiTab
                             ? Colors.white
                             : WeCareColors.charcoalInk,
                         side: const BorderSide(
@@ -105,12 +106,13 @@ class _SafeDigitalHelperScreenState extends State<SafeDigitalHelperScreen> {
                       child: const Text('Check Scam SMS / Call'),
                     ),
                     ElevatedButton(
-                      onPressed: () => setState(() => _showUpiTab = true),
+                      onPressed: () =>
+                          widget.repository.setShowUpiSandboxTab(true),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: _showUpiTab
+                        backgroundColor: showUpiTab
                             ? WeCareColors.calmIndigo
                             : WeCareColors.cardWhite,
-                        foregroundColor: _showUpiTab
+                        foregroundColor: showUpiTab
                             ? Colors.white
                             : WeCareColors.charcoalInk,
                         side: const BorderSide(
@@ -123,7 +125,7 @@ class _SafeDigitalHelperScreenState extends State<SafeDigitalHelperScreen> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                if (!_showUpiTab) ...[
+                if (!showUpiTab) ...[
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(

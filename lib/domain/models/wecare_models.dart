@@ -3,7 +3,6 @@
 enum AppRole {
   senior,
   child,
-  volunteer,
   admin,
   splitDemo,
 }
@@ -13,7 +12,6 @@ enum AuthEntryStage {
   seniorAuth,
   seniorSetup,
   familyAuth,
-  volunteerAuth,
   adminAuth,
   authenticated,
 }
@@ -418,4 +416,73 @@ class WardSummary {
   final int seniorsCount;
   final int verifiedVolunteers;
   final String status;
+}
+
+/// Persistent account record for Senior (Mobile), Family Member (Mobile),
+/// and Combined Volunteer + RWA Admin (Desktop).
+class WeCareAccount {
+  const WeCareAccount({
+    required this.id,
+    required this.fullName,
+    required this.role,
+    required this.contact,
+    required this.wardLabel,
+    required this.subtitle,
+    this.approved = true,
+  });
+
+  final String id;
+  final String fullName;
+  final AppRole role;
+  final String contact;
+  final String wardLabel;
+  final String subtitle;
+  final bool approved;
+
+  bool get isDesktopApp => role == AppRole.admin || role == AppRole.splitDemo;
+
+  WeCareAccount copyWith({
+    String? fullName,
+    String? contact,
+    String? wardLabel,
+    String? subtitle,
+    bool? approved,
+  }) {
+    return WeCareAccount(
+      id: id,
+      fullName: fullName ?? this.fullName,
+      role: role,
+      contact: contact ?? this.contact,
+      wardLabel: wardLabel ?? this.wardLabel,
+      subtitle: subtitle ?? this.subtitle,
+      approved: approved ?? this.approved,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'fullName': fullName,
+        'role': role.name,
+        'contact': contact,
+        'wardLabel': wardLabel,
+        'subtitle': subtitle,
+        'approved': approved,
+      };
+
+  factory WeCareAccount.fromJson(Map<String, dynamic> json) {
+    final roleName = json['role'] as String? ?? 'senior';
+    final parsedRole = AppRole.values.firstWhere(
+      (r) => r.name == roleName,
+      orElse: () => AppRole.senior,
+    );
+    return WeCareAccount(
+      id: json['id'] as String,
+      fullName: json['fullName'] as String,
+      role: parsedRole,
+      contact: json['contact'] as String? ?? '',
+      wardLabel: json['wardLabel'] as String? ?? 'Ward 12',
+      subtitle: json['subtitle'] as String? ?? '',
+      approved: json['approved'] as bool? ?? true,
+    );
+  }
 }
