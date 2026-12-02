@@ -120,16 +120,30 @@ class LocalMedicineNotificationService {
           iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
         );
 
-        await _plugin.zonedSchedule(
-          id: 1000 + i,
-          title: 'Medicine Time (${med.slotLabel})',
-          body: '${med.name} — ${med.dosage}',
-          scheduledDate: scheduledDate,
-          notificationDetails: details,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          matchDateTimeComponents: DateTimeComponents.time,
-          payload: med.id,
-        );
+        try {
+          await _plugin.zonedSchedule(
+            id: 1000 + i,
+            title: 'Medicine Time (${med.slotLabel})',
+            body: '${med.name} — ${med.dosage}',
+            scheduledDate: scheduledDate,
+            notificationDetails: details,
+            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            matchDateTimeComponents: DateTimeComponents.time,
+            payload: med.id,
+          );
+        } catch (_) {
+          // Android 14+ falls back cleanly when exact alarm special access isn't enabled.
+          await _plugin.zonedSchedule(
+            id: 1000 + i,
+            title: 'Medicine Time (${med.slotLabel})',
+            body: '${med.name} — ${med.dosage}',
+            scheduledDate: scheduledDate,
+            notificationDetails: details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            matchDateTimeComponents: DateTimeComponents.time,
+            payload: med.id,
+          );
+        }
       }
     } catch (e) {
       debugPrint('Scheduling offline pill notifications skipped: $e');
