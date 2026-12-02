@@ -72,6 +72,16 @@ class MedicinesScreen extends StatelessWidget {
                                 color: WeCareColors.deepSageAccessible,
                               ),
                             ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: repository.medicines.isEmpty
+                                  ? null
+                                  : () => repository.triggerMedicineAlarmNow(
+                                        repository.nextDueMedicine,
+                                      ),
+                              icon: const Icon(Icons.alarm_rounded),
+                              label: const Text('Test Medicine Alarm Ring'),
+                            ),
                           ],
                         ),
                       ),
@@ -105,7 +115,7 @@ class MedicinesScreen extends StatelessWidget {
                               Chip(
                                 backgroundColor: WeCareColors.surfaceSubtle,
                                 label: Text(
-                                  med.slotLabel,
+                                  '${med.slotLabel} • ${med.frequency}',
                                   style: const TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,

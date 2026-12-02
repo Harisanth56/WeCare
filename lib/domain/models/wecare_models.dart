@@ -61,6 +61,7 @@ class MedicineItem {
     required this.taken,
     this.hour24 = 8,
     this.minute = 0,
+    this.frequency = 'Once daily',
     this.refillRequested = false,
   });
 
@@ -71,6 +72,7 @@ class MedicineItem {
   final bool taken;
   final int hour24;
   final int minute;
+  final String frequency;
   final bool refillRequested;
 
   MedicineItem copyWith({
@@ -80,6 +82,7 @@ class MedicineItem {
     bool? taken,
     int? hour24,
     int? minute,
+    String? frequency,
     bool? refillRequested,
   }) {
     return MedicineItem(
@@ -90,6 +93,7 @@ class MedicineItem {
       taken: taken ?? this.taken,
       hour24: hour24 ?? this.hour24,
       minute: minute ?? this.minute,
+      frequency: frequency ?? this.frequency,
       refillRequested: refillRequested ?? this.refillRequested,
     );
   }
@@ -102,6 +106,7 @@ class MedicineItem {
         'taken': taken,
         'hour24': hour24,
         'minute': minute,
+        'frequency': frequency,
         'refillRequested': refillRequested,
       };
 
@@ -113,6 +118,7 @@ class MedicineItem {
         taken: json['taken'] as bool? ?? false,
         hour24: json['hour24'] as int? ?? 8,
         minute: json['minute'] as int? ?? 0,
+        frequency: json['frequency'] as String? ?? 'Once daily',
         refillRequested: json['refillRequested'] as bool? ?? false,
       );
 }

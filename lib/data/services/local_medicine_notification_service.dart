@@ -16,6 +16,8 @@ class LocalMedicineNotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   int _scheduledCount = 0;
+  int sosNotificationSentCount = 0;
+  int medicineAlarmNotificationSentCount = 0;
 
   int get scheduledCount => _scheduledCount;
 
@@ -78,6 +80,26 @@ class LocalMedicineNotificationService {
     return todaySlot.add(const Duration(days: 1));
   }
 
+  static List<({int hour24, int minute})> _doseTimesForFrequency(
+    MedicineItem med,
+  ) {
+    final lower = med.frequency.toLowerCase();
+    if (lower.contains('three') || lower.contains('3')) {
+      return [
+        (hour24: med.hour24, minute: med.minute),
+        (hour24: (med.hour24 + 6) % 24, minute: med.minute),
+        (hour24: (med.hour24 + 12) % 24, minute: med.minute),
+      ];
+    }
+    if (lower.contains('twice') || lower.contains('2')) {
+      return [
+        (hour24: med.hour24, minute: med.minute),
+        (hour24: (med.hour24 + 12) % 24, minute: med.minute),
+      ];
+    }
+    return [(hour24: med.hour24, minute: med.minute)];
+  }
+
   Future<void> syncDailyReminders(List<MedicineItem> medicines) async {
     _scheduledCount = medicines.where((m) => !m.taken).length;
     if (!_initialized || !_enablePlatformPlugin || kIsWeb) {
@@ -88,61 +110,76 @@ class LocalMedicineNotificationService {
       await _plugin.cancelAll();
       final now = tz.TZDateTime.now(tz.local);
 
-      for (var i = 0; i < medicines.length; i++) {
-        final med = medicines[i];
+      var notifId = 1000;
+      for (final med in medicines) {
         if (med.taken) continue;
 
-        final nextLocal = nextOccurrence(
-          now,
-          hour24: med.hour24,
-          minute: med.minute,
-        );
-        final scheduledDate = tz.TZDateTime.from(nextLocal, tz.local);
+        final doses = _doseTimesForFrequency(med);
+        for (final dose in doses) {
+          final nextLocal = nextOccurrence(
+            now,
+            hour24: dose.hour24,
+            minute: dose.minute,
+          );
+          final scheduledDate = tz.TZDateTime.from(nextLocal, tz.local);
 
-        const androidDetails = AndroidNotificationDetails(
-          'wecare_medicine_alarms',
-          'Medicine Reminders (Offline)',
-          channelDescription:
-              'Daily offline medicine reminders for senior care',
-          importance: Importance.max,
-          priority: Priority.high,
-          actions: <AndroidNotificationAction>[
-            AndroidNotificationAction(
-              'take_med',
-              'I Took This ✓',
-              showsUserInterface: true,
+          const androidDetails = AndroidNotificationDetails(
+            'wecare_medicine_alarm_v2',
+            'Medicine Time Alarms',
+            channelDescription:
+                'Loud alarm reminders when it is time to take medicines',
+            importance: Importance.max,
+            priority: Priority.max,
+            category: AndroidNotificationCategory.alarm,
+            audioAttributesUsage: AudioAttributesUsage.alarm,
+            fullScreenIntent: true,
+            enableVibration: true,
+            actions: <AndroidNotificationAction>[
+              AndroidNotificationAction(
+                'take_med',
+                'I Took This ✓',
+                showsUserInterface: true,
+              ),
+            ],
+          );
+
+          const details = NotificationDetails(
+            android: androidDetails,
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentSound: true,
+              interruptionLevel: InterruptionLevel.timeSensitive,
             ),
-          ],
-        );
-
-        const details = NotificationDetails(
-          android: androidDetails,
-          iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
-        );
-
-        try {
-          await _plugin.zonedSchedule(
-            id: 1000 + i,
-            title: 'Medicine Time (${med.slotLabel})',
-            body: '${med.name} — ${med.dosage}',
-            scheduledDate: scheduledDate,
-            notificationDetails: details,
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-            matchDateTimeComponents: DateTimeComponents.time,
-            payload: med.id,
           );
-        } catch (_) {
-          // Android 14+ falls back cleanly when exact alarm special access isn't enabled.
-          await _plugin.zonedSchedule(
-            id: 1000 + i,
-            title: 'Medicine Time (${med.slotLabel})',
-            body: '${med.name} — ${med.dosage}',
-            scheduledDate: scheduledDate,
-            notificationDetails: details,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            matchDateTimeComponents: DateTimeComponents.time,
-            payload: med.id,
-          );
+
+          final title = 'Medicine Alarm (${med.slotLabel})';
+          final body = '${med.name} — ${med.dosage} (${med.frequency})';
+          final currentId = notifId++;
+
+          try {
+            await _plugin.zonedSchedule(
+              id: currentId,
+              title: title,
+              body: body,
+              scheduledDate: scheduledDate,
+              notificationDetails: details,
+              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+              matchDateTimeComponents: DateTimeComponents.time,
+              payload: med.id,
+            );
+          } catch (_) {
+            // Android 14+ falls back cleanly when exact alarm special access isn't enabled.
+            await _plugin.zonedSchedule(
+              id: currentId,
+              title: title,
+              body: body,
+              scheduledDate: scheduledDate,
+              notificationDetails: details,
+              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+              matchDateTimeComponents: DateTimeComponents.time,
+              payload: med.id,
+            );
+          }
         }
       }
     } catch (e) {
@@ -151,23 +188,28 @@ class LocalMedicineNotificationService {
   }
 
   Future<void> showInstantPreviewNotification(MedicineItem med) async {
+    medicineAlarmNotificationSentCount += 1;
     if (!_initialized || !_enablePlatformPlugin || kIsWeb) {
       return;
     }
     try {
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'wecare_medicine_alarms',
-          'Medicine Reminders (Offline)',
+          'wecare_medicine_alarm_v2',
+          'Medicine Time Alarms',
           importance: Importance.max,
-          priority: Priority.high,
+          priority: Priority.max,
+          category: AndroidNotificationCategory.alarm,
+          audioAttributesUsage: AudioAttributesUsage.alarm,
+          fullScreenIntent: true,
+          enableVibration: true,
         ),
         iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
       );
       await _plugin.show(
         id: 9999,
-        title: 'Medicine Reminder (${med.slotLabel})',
-        body: '${med.name} • Works even without internet',
+        title: 'Time to Take Medicine (${med.slotLabel})',
+        body: '${med.name} • ${med.dosage} (${med.frequency})',
         notificationDetails: details,
         payload: med.id,
       );
@@ -178,27 +220,38 @@ class LocalMedicineNotificationService {
     required String seniorName,
     required String address,
     required bool isCountdown,
+    String recipientLabel = 'Meera (Family)',
   }) async {
+    sosNotificationSentCount += 1;
     if (!_initialized || !_enablePlatformPlugin || kIsWeb) {
       return;
     }
     try {
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'wecare_sos_alerts',
-          'Emergency SOS Alerts',
+          'wecare_sos_alarm_v2',
+          'Family Emergency SOS Alarms',
+          channelDescription:
+              'High-priority SOS alarm notification sent to Family and Ward 12 RWA',
           importance: Importance.max,
           priority: Priority.max,
+          category: AndroidNotificationCategory.alarm,
+          audioAttributesUsage: AudioAttributesUsage.alarm,
           fullScreenIntent: true,
+          enableVibration: true,
         ),
-        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentSound: true,
+          interruptionLevel: InterruptionLevel.critical,
+        ),
       );
       await _plugin.show(
         id: 9110,
         title: isCountdown
-            ? 'SOS Triggered: $seniorName (3s Countdown)'
-            : 'URGENT SOS: $seniorName Needs Help!',
-        body: '$address • Family & Ward 12 RWA alerted.',
+            ? 'SOS for $recipientLabel: $seniorName Needs Help!'
+            : 'URGENT SOS for $recipientLabel: $seniorName!',
+        body: '$address • Open WeCare Family view immediately.',
         notificationDetails: details,
         payload: 'sos_alert',
       );

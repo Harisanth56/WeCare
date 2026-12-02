@@ -1,9 +1,19 @@
 package com.example.wecare
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.ContactsContract
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -16,12 +26,17 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.example.wecare/assistant"
         private const val REQ_CALL_PHONE = 4101
         private const val REQ_READ_CONTACTS = 4102
+        private const val ALARM_AUTO_STOP_MS = 45000L
     }
 
     private var pendingCallNumber: String? = null
     private var pendingCallResult: MethodChannel.Result? = null
     private var pendingContactQuery: String? = null
     private var pendingContactResult: MethodChannel.Result? = null
+    private var activeRingtone: Ringtone? = null
+    private var activeVibrator: Vibrator? = null
+    private val alarmHandler = Handler(Looper.getMainLooper())
+    private val stopAlarmRunnable = Runnable { stopNativeAlarm() }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -40,9 +55,85 @@ class MainActivity : FlutterActivity() {
                         val query = call.argument<String>("query")?.trim().orEmpty()
                         handleSearchContacts(query, result)
                     }
+                    "startAlarm" -> {
+                        val kind = call.argument<String>("kind") ?: "medicine"
+                        result.success(startNativeAlarm(kind))
+                    }
+                    "stopAlarm" -> {
+                        stopNativeAlarm()
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onDestroy() {
+        stopNativeAlarm()
+        super.onDestroy()
+    }
+
+    private fun startNativeAlarm(kind: String): Boolean {
+        return try {
+            stopNativeAlarm()
+            val primaryUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = RingtoneManager.getRingtone(applicationContext, primaryUri)
+            if (ringtone != null) {
+                ringtone.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ringtone.isLooping = true
+                }
+                ringtone.play()
+                activeRingtone = ringtone
+            }
+
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator != null && vibrator.hasVibrator()) {
+                val pattern = if (kind == "sos") {
+                    longArrayOf(0, 650, 250, 650, 250)
+                } else {
+                    longArrayOf(0, 500, 500)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, 0)
+                }
+                activeVibrator = vibrator
+            }
+
+            alarmHandler.removeCallbacks(stopAlarmRunnable)
+            alarmHandler.postDelayed(stopAlarmRunnable, ALARM_AUTO_STOP_MS)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun stopNativeAlarm() {
+        alarmHandler.removeCallbacks(stopAlarmRunnable)
+        try {
+            activeRingtone?.stop()
+        } catch (_: Exception) {
+        }
+        activeRingtone = null
+        try {
+            activeVibrator?.cancel()
+        } catch (_: Exception) {
+        }
+        activeVibrator = null
     }
 
     private fun handleDirectCall(phoneNumber: String, result: MethodChannel.Result) {

@@ -10,9 +10,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class SupabaseSyncService {
   SupabaseSyncService();
 
-  static const String _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-  static const String _supabaseAnonKey =
-      String.fromEnvironment('SUPABASE_ANON_KEY');
+  static const String _supabaseUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://rnsjfovbkrjosnujfsky.supabase.co',
+  );
+  static const String _supabaseAnonKey = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+    defaultValue: 'sb_publishable_aQaf3qG3s9BbFCz3Tzk78w_-WYRm1HE',
+  );
 
   bool _initialized = false;
 
@@ -107,48 +112,80 @@ class SupabaseSyncService {
   }
 
   /// Pushes senior status & preferences to Supabase when online.
-  Future<void> upsertSeniorStatus({
+  /// Returns `null` on success, or an error description on failure.
+  Future<String?> upsertSeniorStatus({
     required String seniorId,
     required Map<String, dynamic> fields,
   }) async {
     final c = client;
-    if (c == null) return;
+    if (c == null) return 'Supabase not initialized';
     try {
       await c.from('seniors').upsert({
         'id': seniorId,
         ...fields,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
+      return null;
     } catch (e) {
       debugPrint('Supabase senior sync queued locally: $e');
+      return e.toString();
     }
   }
 
-  Future<void> upsertMedicine({
+  Future<String?> upsertMedicine({
     required String seniorId,
     required Map<String, dynamic> fields,
   }) async {
     final c = client;
-    if (c == null) return;
+    if (c == null) return 'Supabase not initialized';
+    final payload = <String, dynamic>{
+      'senior_id': seniorId,
+      ...fields,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
     try {
-      await c.from('medicines').upsert({
-        'senior_id': seniorId,
-        ...fields,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      });
+      await c.from('medicines').upsert(payload);
+      return null;
     } catch (e) {
+      // If `frequency` column has not yet been added in SQL, retry cleanly
+      // without the extra column so the medicine record still persists.
+      if (payload.containsKey('frequency') &&
+          e.toString().toLowerCase().contains('frequency')) {
+        try {
+          final fallback = Map<String, dynamic>.from(payload)
+            ..remove('frequency');
+          await c.from('medicines').upsert(fallback);
+          return null;
+        } catch (fallbackErr) {
+          debugPrint('Supabase medicine sync fallback error: $fallbackErr');
+          return fallbackErr.toString();
+        }
+      }
       debugPrint('Supabase medicine sync queued locally: $e');
+      return e.toString();
     }
   }
 
-  Future<void> upsertSosEvent({
+  Future<String?> deleteMedicine(String medicineId) async {
+    final c = client;
+    if (c == null) return 'Supabase not initialized';
+    try {
+      await c.from('medicines').delete().eq('id', medicineId);
+      return null;
+    } catch (e) {
+      debugPrint('Supabase medicine delete error: $e');
+      return e.toString();
+    }
+  }
+
+  Future<String?> upsertSosEvent({
     required String seniorId,
     required String phase,
     required bool sirenMuted,
     required bool whatsappDispatched,
   }) async {
     final c = client;
-    if (c == null) return;
+    if (c == null) return 'Supabase not initialized';
     try {
       await c.from('sos_events').upsert({
         'id': 'sos_active_$seniorId',
@@ -157,8 +194,10 @@ class SupabaseSyncService {
         'siren_muted': sirenMuted,
         'whatsapp_dispatched': whatsappDispatched,
       });
+      return null;
     } catch (e) {
       debugPrint('Supabase SOS sync error: $e');
+      return e.toString();
     }
   }
 
@@ -170,6 +209,12 @@ class SupabaseSyncService {
     } catch (e) {
       debugPrint('Supabase KYC sync error: $e');
     }
+  }
+
+  Stream<List<Map<String, dynamic>>>? streamSeniorStatus(String seniorId) {
+    final c = client;
+    if (c == null) return null;
+    return c.from('seniors').stream(primaryKey: ['id']).eq('id', seniorId);
   }
 
   Stream<List<Map<String, dynamic>>>? streamSeniorMedicines(String seniorId) {

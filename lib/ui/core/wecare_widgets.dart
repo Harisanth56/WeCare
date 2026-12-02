@@ -1640,3 +1640,95 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
     );
   }
 }
+
+/// Shared accessible "How are you feeling today?" selector synced to Family & DB.
+class MoodCheckInSection extends StatelessWidget {
+  const MoodCheckInSection({
+    super.key,
+    required this.repository,
+  });
+
+  final EcosystemRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final options = <(MoodOption, String, IconData)>[
+      (MoodOption.happy, l10n.moodHappy, Icons.sentiment_very_satisfied_rounded),
+      (MoodOption.okay, l10n.moodOkay, Icons.sentiment_neutral_rounded),
+      (MoodOption.lonely, l10n.moodLonely, Icons.sentiment_dissatisfied_rounded),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.moodPrompt,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: WeCareColors.charcoalInk,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: options.map((entry) {
+            final option = entry.$1;
+            final label = entry.$2;
+            final icon = entry.$3;
+            final selected = repository.mood == option;
+            return ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: ChoiceChip(
+                selected: selected,
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                onSelected: (_) => repository.setMood(option),
+                selectedColor: WeCareColors.sageSoftBg,
+                backgroundColor: WeCareColors.cardWhite,
+                side: BorderSide(
+                  color: selected
+                      ? WeCareColors.deepSageAccessible
+                      : WeCareColors.strongBorder,
+                  width: selected ? 2.2 : 1.5,
+                ),
+                avatar: ExcludeSemantics(
+                  child: Icon(
+                    icon,
+                    color: selected
+                        ? WeCareColors.deepSageAccessible
+                        : WeCareColors.charcoalInk,
+                  ),
+                ),
+                label: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: WeCareColors.charcoalInk,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            repository.moodSyncStatus,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: WeCareColors.deepSageAccessible,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

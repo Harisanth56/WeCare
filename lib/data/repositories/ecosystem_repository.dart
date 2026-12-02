@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wecare/data/services/alarm_ringer_service.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
@@ -18,15 +19,19 @@ class EcosystemRepository extends ChangeNotifier {
     ScamDetectorService scamDetector = const ScamDetectorService(),
     SupabaseSyncService? supabaseService,
     LocalMedicineNotificationService? medicineNotifications,
+    AlarmRingerService? alarmRinger,
     bool startAuthenticated = false,
   })  : _prefs = prefs,
         _scamDetector = scamDetector,
         _supabase = supabaseService ?? SupabaseSyncService(),
         _medicineNotifications = medicineNotifications ??
-            LocalMedicineNotificationService(enablePlatformPlugin: false) {
+            LocalMedicineNotificationService(enablePlatformPlugin: false),
+        _alarmRinger =
+            alarmRinger ?? AlarmRingerService(enableNativeAudio: false) {
     if (startAuthenticated) {
       _authStage = AuthEntryStage.authenticated;
     }
+    _alarmRinger.addListener(_forwardAlarmChange);
     _hydrateFromPrefs();
   }
 
@@ -34,12 +39,14 @@ class EcosystemRepository extends ChangeNotifier {
   final ScamDetectorService _scamDetector;
   final SupabaseSyncService _supabase;
   final LocalMedicineNotificationService _medicineNotifications;
+  final AlarmRingerService _alarmRinger;
 
   static const String _keyViewMode = 'wecare_view_mode';
   static const String _keyModeLocked = 'wecare_mode_locked';
   static const String _keyLocaleCode = 'wecare_locale';
   static const String _keyRestingToday = 'wecare_resting_today';
   static const String _keyCheckedInToday = 'wecare_checked_in_today';
+  static const String _keyMood = 'wecare_mood';
   static const String _keyMedicinesJson = 'wecare_medicines_json';
   static const String _keyPendingOfflineMedSync = 'wecare_pending_med_sync';
   static const String _keyNeighboursJson = 'wecare_neighbours_json';
@@ -94,6 +101,7 @@ class EcosystemRepository extends ChangeNotifier {
   String _checkInTimeLabel = 'Pending morning check-in';
   bool _missedCheckInAlertActive = false;
   MoodOption _mood = MoodOption.happy;
+  String _moodSyncStatus = 'Tap a mood below to update Family & DB';
   bool _restingToday = false;
 
   SosPhase _sosPhase = SosPhase.idle;
@@ -101,10 +109,16 @@ class EcosystemRepository extends ChangeNotifier {
   bool _sirenMuted = false;
   bool _neighbourWhatsAppDispatched = false;
   int _sosAlertVersion = 0;
+  int? _notifiedFamilySosVersion;
   String _sosTriggeredAtLabel = 'Just now';
   String? _sosRespondedByAdmin;
   Timer? _sosTimer;
+  Timer? _medicineAlarmTimer;
   StreamSubscription<List<Map<String, dynamic>>>? _sosStreamSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _medicinesStreamSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _seniorStatusStreamSub;
+  bool _hasSeenRemoteMedicines = false;
+  final Set<String> _firedMedicineAlarmKeys = <String>{};
 
   String _activeScamRuleBanner =
       'Pattern #408: "Digital Arrest & Fake Electricity Cut" active across 24 wards.';
@@ -460,7 +474,17 @@ class EcosystemRepository extends ChangeNotifier {
   String get checkInTimeLabel => _checkInTimeLabel;
   bool get missedCheckInAlertActive => _missedCheckInAlertActive;
   MoodOption get mood => _mood;
+  String get moodSyncStatus => _moodSyncStatus;
   bool get restingToday => _restingToday;
+
+  AlarmRingerService get alarmRinger => _alarmRinger;
+  bool get isSosAlarmRinging =>
+      _alarmRinger.isRinging && _alarmRinger.activeKind == WeCareAlarmKind.sos;
+  MedicineItem? get ringingMedicineAlarm =>
+      (_alarmRinger.isRinging &&
+              _alarmRinger.activeKind == WeCareAlarmKind.medicine)
+          ? _alarmRinger.activeMedicine
+          : null;
 
   SosPhase get sosPhase => _sosPhase;
   int get sosSecondsRemaining => _sosSecondsRemaining;
@@ -521,7 +545,154 @@ class EcosystemRepository extends ChangeNotifier {
     );
     await _medicineNotifications.syncDailyReminders(_medicines);
     await flushOfflineMedicineQueue();
+    _subscribeRemoteSeniorStatus();
+    _subscribeRemoteMedicines();
     _subscribeRemoteSos();
+    _startMedicineAlarmClock();
+  }
+
+  void _forwardAlarmChange() {
+    notifyListeners();
+  }
+
+  void _startMedicineAlarmClock() {
+    _medicineAlarmTimer?.cancel();
+    _medicineAlarmTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _checkDueMedicineAlarms(),
+    );
+  }
+
+  void _checkDueMedicineAlarms() {
+    if (_authStage != AuthEntryStage.authenticated ||
+        _activeRole != AppRole.senior) {
+      return;
+    }
+    final now = DateTime.now();
+    for (final med in _medicines) {
+      if (med.taken) continue;
+      final lower = med.frequency.toLowerCase();
+      final hours = <int>[med.hour24];
+      if (lower.contains('twice') || lower.contains('2')) {
+        hours.add((med.hour24 + 12) % 24);
+      } else if (lower.contains('three') || lower.contains('3')) {
+        hours.add((med.hour24 + 6) % 24);
+        hours.add((med.hour24 + 12) % 24);
+      }
+      for (final h in hours) {
+        if (now.hour == h && now.minute == med.minute) {
+          final fireKey =
+              '${med.id}_${now.year}-${now.month}-${now.day}_$h:${med.minute}';
+          if (_firedMedicineAlarmKeys.add(fireKey)) {
+            triggerMedicineAlarmNow(med);
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> triggerMedicineAlarmNow(MedicineItem med) async {
+    await _medicineNotifications.showInstantPreviewNotification(med);
+    await _alarmRinger.startMedicineAlarm(med);
+    notifyListeners();
+  }
+
+  Future<void> markRingingMedicineTaken() async {
+    final activeMed = ringingMedicineAlarm;
+    await _alarmRinger.stopAlarm();
+    if (activeMed != null && !activeMed.taken) {
+      toggleMedicineTaken(activeMed.id);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopActiveAlarm() async {
+    await _alarmRinger.stopAlarm();
+    notifyListeners();
+  }
+
+  void _subscribeRemoteSeniorStatus() {
+    _seniorStatusStreamSub?.cancel();
+    final stream = _supabase.streamSeniorStatus('senior_narayanan');
+    if (stream == null) return;
+    _seniorStatusStreamSub = stream.listen(
+      (rows) {
+        if (rows.isEmpty) return;
+        final row = rows.first;
+        var changed = false;
+        final moodStr = row['mood'] as String?;
+        if (moodStr != null) {
+          final parsedMood = MoodOption.values.firstWhere(
+            (m) => m.name == moodStr,
+            orElse: () => _mood,
+          );
+          if (parsedMood != _mood) {
+            _mood = parsedMood;
+            _moodSyncStatus =
+                'Synced from DB (${parsedMood.name.toUpperCase()})';
+            changed = true;
+          }
+        }
+        final checkedIn = row['checked_in_today'] as bool?;
+        if (checkedIn != null && checkedIn != _checkedInToday) {
+          _checkedInToday = checkedIn;
+          changed = true;
+        }
+        final label = row['check_in_label'] as String?;
+        if (label != null && label != _checkInTimeLabel) {
+          _checkInTimeLabel = label;
+          changed = true;
+        }
+        if (changed) {
+          notifyListeners();
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  void _subscribeRemoteMedicines() {
+    _medicinesStreamSub?.cancel();
+    final stream = _supabase.streamSeniorMedicines('senior_narayanan');
+    if (stream == null) return;
+    _medicinesStreamSub = stream.listen(
+      (rows) {
+        if (rows.isEmpty && !_hasSeenRemoteMedicines) {
+          return;
+        }
+        _hasSeenRemoteMedicines = true;
+        final mapped = rows
+            .map(
+              (r) => MedicineItem(
+                id: r['id'] as String,
+                name: r['name'] as String? ?? 'Medicine',
+                dosage: r['dosage'] as String? ?? '',
+                slotLabel: r['slot_label'] as String? ?? '8:00 AM',
+                hour24: (r['hour_24'] as num?)?.toInt() ?? 8,
+                minute: (r['minute_60'] as num?)?.toInt() ?? 0,
+                frequency: r['frequency'] as String? ?? 'Once daily',
+                taken: r['taken'] as bool? ?? false,
+                refillRequested: r['refill_requested'] as bool? ?? false,
+              ),
+            )
+            .toList()
+          ..sort((a, b) =>
+              (a.hour24 * 60 + a.minute).compareTo(b.hour24 * 60 + b.minute));
+
+        final existingJson = jsonEncode(_medicines.map((m) => m.toJson()).toList());
+        final incomingJson = jsonEncode(mapped.map((m) => m.toJson()).toList());
+        if (existingJson != incomingJson) {
+          _medicines
+            ..clear()
+            ..addAll(mapped);
+          notifyListeners();
+          _persistMedicines();
+        }
+      },
+      onError: (_) {},
+    );
   }
 
   void _subscribeRemoteSos() {
@@ -542,6 +713,7 @@ class EcosystemRepository extends ChangeNotifier {
           _neighbourWhatsAppDispatched =
               row['whatsapp_dispatched'] as bool? ?? false;
           notifyListeners();
+          _maybeNotifyAndRingFamilyOnSos(isCountdown: true);
         } else if (phase == 'active' && _sosPhase != SosPhase.active) {
           if (_sosPhase == SosPhase.idle) {
             _sosAlertVersion += 1;
@@ -553,11 +725,13 @@ class EcosystemRepository extends ChangeNotifier {
           _neighbourWhatsAppDispatched =
               row['whatsapp_dispatched'] as bool? ?? false;
           notifyListeners();
+          _maybeNotifyAndRingFamilyOnSos(isCountdown: false);
         } else if (phase == 'resolved' && _sosPhase != SosPhase.idle) {
           _sosTimer?.cancel();
           _sosPhase = SosPhase.idle;
           _sosSecondsRemaining = 3;
           _sosRespondedByAdmin = null;
+          _alarmRinger.stopAlarm();
           notifyListeners();
         }
       },
@@ -587,6 +761,14 @@ class EcosystemRepository extends ChangeNotifier {
     _checkedInToday = prefs.getBool(_keyCheckedInToday) ?? false;
     if (_checkedInToday) {
       _checkInTimeLabel = 'Checked in today at 8:15 AM';
+    }
+    final moodStr = prefs.getString(_keyMood);
+    if (moodStr != null) {
+      _mood = MoodOption.values.firstWhere(
+        (m) => m.name == moodStr,
+        orElse: () => MoodOption.happy,
+      );
+      _moodSyncStatus = 'Saved (${_mood.name.toUpperCase()})';
     }
 
     final medsRaw = prefs.getString(_keyMedicinesJson);
@@ -729,6 +911,7 @@ class EcosystemRepository extends ChangeNotifier {
     _seniorSubRoute = SeniorSubRoute.home;
     _authStage = AuthEntryStage.authenticated;
     notifyListeners();
+    _handleRoleTransition(role);
   }
 
   Future<void> signOutToWelcome() async {
@@ -831,6 +1014,7 @@ class EcosystemRepository extends ChangeNotifier {
       _seniorSubRoute = SeniorSubRoute.home;
     }
     notifyListeners();
+    _handleRoleTransition(account.role);
   }
 
   Future<WeCareAccount> createAccount({
@@ -895,6 +1079,7 @@ class EcosystemRepository extends ChangeNotifier {
     _activeRole = role;
     _authStage = AuthEntryStage.authenticated;
     notifyListeners();
+    _handleRoleTransition(role);
     return account;
   }
 
@@ -922,6 +1107,7 @@ class EcosystemRepository extends ChangeNotifier {
     _activeRole = role;
     _authStage = AuthEntryStage.authenticated;
     notifyListeners();
+    _handleRoleTransition(role);
   }
 
   Future<void> registerVolunteerWithKyc({
@@ -981,6 +1167,21 @@ class EcosystemRepository extends ChangeNotifier {
       _seniorSubRoute = SeniorSubRoute.home;
     }
     notifyListeners();
+    _handleRoleTransition(role);
+  }
+
+  void _handleRoleTransition(AppRole role) {
+    if (role == AppRole.senior) {
+      if (_alarmRinger.activeKind == WeCareAlarmKind.sos) {
+        _alarmRinger.stopAlarm();
+      }
+      return;
+    }
+    if (_sosPhase != SosPhase.idle) {
+      _maybeNotifyAndRingFamilyOnSos(
+        isCountdown: _sosPhase == SosPhase.countdown,
+      );
+    }
   }
 
   void setSeniorSubRoute(SeniorSubRoute route) {
@@ -1042,20 +1243,40 @@ class EcosystemRepository extends ChangeNotifier {
     await _supabase.upsertSeniorStatus(
       seniorId: 'senior_narayanan',
       fields: {
+        'name': _medicalCard.seniorName,
         'checked_in_today': true,
         'check_in_label': _checkInTimeLabel,
         'missed_checkin_alert': false,
+        'mood': _mood.name,
       },
     );
   }
 
-  void setMood(MoodOption option) {
+  Future<void> setMood(MoodOption option) async {
     _mood = option;
+    _moodSyncStatus = 'Saving ${option.name.toUpperCase()}...';
     notifyListeners();
-    _supabase.upsertSeniorStatus(
+    await _prefs?.setString(_keyMood, option.name);
+    final err = await _supabase.upsertSeniorStatus(
       seniorId: 'senior_narayanan',
-      fields: {'mood': option.name},
+      fields: {
+        'name': _medicalCard.seniorName,
+        'mood': option.name,
+        'checked_in_today': _checkedInToday,
+        'check_in_label': _checkInTimeLabel,
+      },
     );
+    if (!_supabase.isConnected) {
+      _moodSyncStatus =
+          'Saved (${option.name.toUpperCase()}) • Shared locally';
+    } else if (err == null) {
+      _moodSyncStatus =
+          'Saved & Synced to DB (${option.name.toUpperCase()})';
+    } else {
+      _moodSyncStatus =
+          'Saved locally (${option.name.toUpperCase()}) • Run schema.sql for DB sync';
+    }
+    notifyListeners();
   }
 
   void simulateMissedCheckIn() {
@@ -1110,6 +1331,7 @@ class EcosystemRepository extends ChangeNotifier {
     required String slotLabel,
     required int hour24,
     required int minute,
+    String frequency = 'Once daily',
   }) async {
     if (existingId != null) {
       final index = _medicines.indexWhere((m) => m.id == existingId);
@@ -1120,6 +1342,7 @@ class EcosystemRepository extends ChangeNotifier {
           slotLabel: slotLabel.trim(),
           hour24: hour24,
           minute: minute,
+          frequency: frequency.trim().isEmpty ? 'Once daily' : frequency.trim(),
         );
       }
     } else {
@@ -1130,6 +1353,7 @@ class EcosystemRepository extends ChangeNotifier {
         slotLabel: slotLabel.trim(),
         hour24: hour24,
         minute: minute,
+        frequency: frequency.trim().isEmpty ? 'Once daily' : frequency.trim(),
         taken: false,
       );
       _medicines.add(item);
@@ -1146,11 +1370,24 @@ class EcosystemRepository extends ChangeNotifier {
           'slot_label': med.slotLabel,
           'hour_24': med.hour24,
           'minute_60': med.minute,
+          'frequency': med.frequency,
           'taken': med.taken,
           'refill_requested': med.refillRequested,
         },
       );
     }
+  }
+
+  Future<void> removeMedicine(String medicineId) async {
+    final before = _medicines.length;
+    _medicines.removeWhere((m) => m.id == medicineId);
+    if (_medicines.length == before) return;
+    if (_alarmRinger.activeMedicine?.id == medicineId) {
+      await _alarmRinger.stopAlarm();
+    }
+    notifyListeners();
+    await _persistMedicines();
+    await _supabase.deleteMedicine(medicineId);
   }
 
   Future<void> flushOfflineMedicineQueue() async {
@@ -1210,6 +1447,28 @@ class EcosystemRepository extends ChangeNotifier {
     _persistMedicines();
   }
 
+  void _maybeNotifyAndRingFamilyOnSos({required bool isCountdown}) {
+    // Never deliver the "Senior needs help" push notification/family alarm onto
+    // the Senior's own phone — only Family (or Admin) devices receive it.
+    if (_activeRole != AppRole.child && _activeRole != AppRole.admin) {
+      return;
+    }
+    if (_notifiedFamilySosVersion == _sosAlertVersion) {
+      return;
+    }
+    _notifiedFamilySosVersion = _sosAlertVersion;
+    final recipient = _activeRole == AppRole.admin
+        ? 'Ward 12 Admin'
+        : _medicalCard.emergencyContactName.split('(').first.trim();
+    _medicineNotifications.showSosAlertNotification(
+      seniorName: _medicalCard.seniorName,
+      address: _medicalCard.address,
+      isCountdown: isCountdown,
+      recipientLabel: recipient.isEmpty ? 'Family' : recipient,
+    );
+    _alarmRinger.startSosAlarm();
+  }
+
   // SOS 3-second Safe-Cancel Cascade
   void triggerSosCountdown() {
     _sosTimer?.cancel();
@@ -1221,11 +1480,7 @@ class EcosystemRepository extends ChangeNotifier {
     _sirenMuted = false;
     _neighbourWhatsAppDispatched = false;
     notifyListeners();
-    _medicineNotifications.showSosAlertNotification(
-      seniorName: _medicalCard.seniorName,
-      address: _medicalCard.address,
-      isCountdown: true,
-    );
+    _maybeNotifyAndRingFamilyOnSos(isCountdown: true);
     _supabase.upsertSosEvent(
       seniorId: 'senior_narayanan',
       phase: 'countdown',
@@ -1258,11 +1513,7 @@ class EcosystemRepository extends ChangeNotifier {
     _sosPhase = SosPhase.active;
     _sosSecondsRemaining = 0;
     notifyListeners();
-    _medicineNotifications.showSosAlertNotification(
-      seniorName: _medicalCard.seniorName,
-      address: _medicalCard.address,
-      isCountdown: false,
-    );
+    _maybeNotifyAndRingFamilyOnSos(isCountdown: false);
     _supabase.upsertSosEvent(
       seniorId: 'senior_narayanan',
       phase: 'active',
@@ -1279,11 +1530,18 @@ class EcosystemRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> silenceSosAlarm() async {
+    _sirenMuted = true;
+    await _alarmRinger.stopAlarm();
+    notifyListeners();
+  }
+
   void cancelSos() {
     _sosTimer?.cancel();
     _sosPhase = SosPhase.idle;
     _sosSecondsRemaining = 3;
     _sosRespondedByAdmin = null;
+    _alarmRinger.stopAlarm();
     notifyListeners();
     _supabase.upsertSosEvent(
       seniorId: 'senior_narayanan',
@@ -1299,6 +1557,7 @@ class EcosystemRepository extends ChangeNotifier {
     _sosSecondsRemaining = 3;
     _missedCheckInAlertActive = false;
     _sosRespondedByAdmin = null;
+    _alarmRinger.stopAlarm();
     notifyListeners();
     _supabase.upsertSosEvent(
       seniorId: 'senior_narayanan',
@@ -1997,7 +2256,12 @@ class EcosystemRepository extends ChangeNotifier {
   @override
   void dispose() {
     _sosTimer?.cancel();
+    _medicineAlarmTimer?.cancel();
     _sosStreamSub?.cancel();
+    _medicinesStreamSub?.cancel();
+    _seniorStatusStreamSub?.cancel();
+    _alarmRinger.removeListener(_forwardAlarmChange);
+    _alarmRinger.stopAlarm();
     super.dispose();
   }
 }

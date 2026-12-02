@@ -186,38 +186,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  l10n.moodPrompt,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    _MoodPill(
-                      label: l10n.moodHappy,
-                      icon: Icons.sentiment_very_satisfied_rounded,
-                      selected: repository.mood == MoodOption.happy,
-                      onTap: () => repository.setMood(MoodOption.happy),
-                    ),
-                    _MoodPill(
-                      label: l10n.moodOkay,
-                      icon: Icons.sentiment_neutral_rounded,
-                      selected: repository.mood == MoodOption.okay,
-                      onTap: () => repository.setMood(MoodOption.okay),
-                    ),
-                    _MoodPill(
-                      label: l10n.moodLonely,
-                      icon: Icons.sentiment_dissatisfied_rounded,
-                      selected: repository.mood == MoodOption.lonely,
-                      onTap: () => repository.setMood(MoodOption.lonely),
-                    ),
-                  ],
-                ),
+                MoodCheckInSection(repository: repository),
               ],
             ),
           ),
@@ -264,59 +233,6 @@ class SeniorIntermediateScreen extends StatelessWidget {
                 repository.setSeniorSubRoute(SeniorSubRoute.safeDigitalHelper),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _MoodPill extends StatelessWidget {
-  const _MoodPill({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
-      child: ChoiceChip(
-        selected: selected,
-        materialTapTargetSize: MaterialTapTargetSize.padded,
-        onSelected: (_) => onTap(),
-        selectedColor: WeCareColors.sageSoftBg,
-        backgroundColor: WeCareColors.cardWhite,
-        side: BorderSide(
-          color: selected
-              ? WeCareColors.deepSageAccessible
-              : WeCareColors.strongBorder,
-          width: selected ? 2 : 1.5,
-        ),
-        avatar: ExcludeSemantics(
-          child: Icon(
-            icon,
-            color: selected
-                ? WeCareColors.deepSageAccessible
-                : WeCareColors.charcoalInk,
-          ),
-        ),
-        label: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-              color: WeCareColors.charcoalInk,
-            ),
-          ),
-        ),
       ),
     );
   }

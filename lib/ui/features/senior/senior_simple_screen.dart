@@ -402,6 +402,8 @@ class SeniorSimpleScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                const SizedBox(height: 14),
+                MoodCheckInSection(repository: repository),
               ],
             ),
           ),

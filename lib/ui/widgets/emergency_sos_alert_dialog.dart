@@ -443,6 +443,19 @@ class EmergencySosAlertDialog extends StatelessWidget {
                     label: const Text('Call 108 Ambulance / 112'),
                   ),
                   const SizedBox(height: 10),
+                  if (repository.isSosAlarmRinging) ...[
+                    ElevatedButton.icon(
+                      onPressed: repository.silenceSosAlarm,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: WeCareColors.amberBorder,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(double.infinity, 48),
+                      ),
+                      icon: const Icon(Icons.volume_off_rounded),
+                      label: const Text('Silence Family Alarm Ring'),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Row(
                     children: [
                       Expanded(

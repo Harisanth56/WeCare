@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/alarm_ringer_service.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/jozz_assistant_controller.dart';
 import 'package:wecare/data/services/local_medicine_notification_service.dart';
@@ -33,10 +34,12 @@ Future<void> main() async {
   final supabase = SupabaseSyncService();
   await supabase.initializeIfConfigured();
   final notifications = LocalMedicineNotificationService();
+  final alarmRinger = AlarmRingerService();
   final repo = EcosystemRepository(
     prefs: prefs,
     supabaseService: supabase,
     medicineNotifications: notifications,
+    alarmRinger: alarmRinger,
   );
   await repo.initializeServices();
 
@@ -158,7 +161,7 @@ class _WeCareAppState extends State<WeCareApp> {
   }
 }
 
-class WeCareShell extends StatelessWidget {
+class WeCareShell extends StatefulWidget {
   const WeCareShell({
     super.key,
     required this.repository,
@@ -173,6 +176,87 @@ class WeCareShell extends StatelessWidget {
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
   final JozzAssistantController jozzController;
+
+  @override
+  State<WeCareShell> createState() => _WeCareShellState();
+}
+
+class _WeCareShellState extends State<WeCareShell> {
+  EcosystemRepository get repository => widget.repository;
+  VoiceIntentService get intentService => widget.intentService;
+  VoiceSpeechService get speechService => widget.speechService;
+  ExternalLaunchService get launchService => widget.launchService;
+  JozzAssistantController get jozzController => widget.jozzController;
+
+  bool _medAlarmDialogOpen = false;
+  bool _medSyncScheduled = false;
+  String? _lastShownAlarmKey;
+  BuildContext? _medDialogCtx;
+
+  @override
+  void initState() {
+    super.initState();
+    repository.addListener(_scheduleMedicineAlarmCheck);
+    _scheduleMedicineAlarmCheck();
+  }
+
+  @override
+  void didUpdateWidget(covariant WeCareShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleMedicineAlarmCheck();
+  }
+
+  @override
+  void dispose() {
+    repository.removeListener(_scheduleMedicineAlarmCheck);
+    super.dispose();
+  }
+
+  void _scheduleMedicineAlarmCheck() {
+    if (_medSyncScheduled || !mounted) return;
+    _medSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _medSyncScheduled = false;
+      _syncMedicineAlarmDialog();
+    });
+  }
+
+  void _syncMedicineAlarmDialog() {
+    if (!mounted) return;
+    final ringingMed = repository.ringingMedicineAlarm;
+    final shouldShow =
+        ringingMed != null && repository.activeRole == AppRole.senior;
+
+    if (!shouldShow) {
+      _lastShownAlarmKey = null;
+      if (_medAlarmDialogOpen && _medDialogCtx != null && _medDialogCtx!.mounted) {
+        Navigator.of(_medDialogCtx!).maybePop();
+      }
+      return;
+    }
+
+    final key =
+        '${ringingMed.id}_${repository.alarmRinger.medicineAlarmStartCount}';
+    if (_medAlarmDialogOpen || _lastShownAlarmKey == key) return;
+    _lastShownAlarmKey = key;
+    _medAlarmDialogOpen = true;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) {
+        _medDialogCtx = dialogContext;
+        return _MedicineAlarmAlertDialog(
+          medicine: ringingMed,
+          onMarkTaken: repository.markRingingMedicineTaken,
+          onDismiss: repository.stopActiveAlarm,
+        );
+      },
+    ).whenComplete(() {
+      _medAlarmDialogOpen = false;
+      _medDialogCtx = null;
+    });
+  }
 
   bool get _isWidescreenRole =>
       (repository.authStage == AuthEntryStage.authenticated &&
@@ -682,6 +766,121 @@ class _PresenterChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MedicineAlarmAlertDialog extends StatelessWidget {
+  const _MedicineAlarmAlertDialog({
+    required this.medicine,
+    required this.onMarkTaken,
+    required this.onDismiss,
+  });
+
+  final MedicineItem medicine;
+  final VoidCallback onMarkTaken;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: WeCareColors.cardWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: WeCareColors.amberBorder, width: 2.5),
+      ),
+      title: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: WeCareColors.amberSoftBg,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.alarm_on_rounded,
+              color: WeCareColors.sosCrimsonDark,
+              size: 28,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Time to Take Medicine',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: WeCareColors.charcoalInk,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'MEDICINE ALARM: ${medicine.name}',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: WeCareColors.deepSageAccessible,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${medicine.slotLabel} • ${medicine.frequency}',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: WeCareColors.charcoalInk,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              medicine.dosage,
+              style: const TextStyle(
+                fontSize: 15,
+                color: WeCareColors.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        OutlinedButton.icon(
+          onPressed: () {
+            onDismiss();
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+          icon: const Icon(Icons.alarm_off_rounded),
+          label: const Text('Stop Alarm'),
+        ),
+        ElevatedButton.icon(
+          onPressed: () {
+            onMarkTaken();
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: WeCareColors.deepSageAccessible,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 48),
+          ),
+          icon: const Icon(Icons.check_circle_rounded),
+          label: const Text('Take Now & Stop Alarm'),
+        ),
+      ],
     );
   }
 }

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/alarm_ringer_service.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
@@ -396,5 +399,171 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.sosPhase, SosPhase.idle);
     expect(find.text('Ward 12 SOS Escalation: Narayanan'), findsNothing);
+  });
+
+  testWidgets(
+      'SOS routes push notification & alarm strictly to Family/Admin, not Senior',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final notifications = LocalMedicineNotificationService(
+      enablePlatformPlugin: false,
+    );
+    final alarmRinger = AlarmRingerService(enableNativeAudio: false);
+    final repo = EcosystemRepository(
+      startAuthenticated: true,
+      medicineNotifications: notifications,
+      alarmRinger: alarmRinger,
+    );
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    // Senior clicks SOS -> Senior phone does NOT fire Family push notification or alarm
+    await tester.ensureVisible(find.text('NEED HELP NOW'));
+    await tester.tap(find.text('NEED HELP NOW'));
+    await tester.pump();
+    expect(notifications.sosNotificationSentCount, 0);
+    expect(alarmRinger.sosAlarmStartCount, 0);
+
+    // Switch to Family account -> Meera gets SOS push notification + alarm ring
+    await tester.tap(find.text('Family (Mobile)'));
+    await tester.pumpAndSettle();
+    expect(notifications.sosNotificationSentCount, 1);
+    expect(alarmRinger.sosAlarmStartCount, 1);
+    expect(repo.isSosAlarmRinging, isTrue);
+
+    await tester.ensureVisible(find.text('Silence Family Alarm Ring'));
+    await tester.tap(find.text('Silence Family Alarm Ring'));
+    await tester.pumpAndSettle();
+    expect(repo.isSosAlarmRinging, isFalse);
+
+    repo.resolveSos();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'How are you feeling today mood buttons persist locally and update UI',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+
+    final repo = EcosystemRepository(prefs: prefs, startAuthenticated: true);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Okay'));
+    await tester.tap(find.text('Okay'));
+    await tester.pumpAndSettle();
+
+    expect(repo.mood, MoodOption.okay);
+    expect(find.textContaining('Saved (OKAY)'), findsOneWidget);
+    expect(prefs.getString('wecare_mood'), 'okay');
+
+    await tester.ensureVisible(find.text('Lonely'));
+    await tester.tap(find.text('Lonely'));
+    await tester.pumpAndSettle();
+    expect(repo.mood, MoodOption.lonely);
+    expect(prefs.getString('wecare_mood'), 'lonely');
+  });
+
+  testWidgets(
+      'Family adds, edits time/frequency, removes medicine syncing to Senior & alarm rings',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final notifications = LocalMedicineNotificationService(
+      enablePlatformPlugin: false,
+    );
+    final alarmRinger = AlarmRingerService(enableNativeAudio: false);
+    final repo = EcosystemRepository(
+      startAuthenticated: true,
+      medicineNotifications: notifications,
+      alarmRinger: alarmRinger,
+    );
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    // Family adds medicine with frequency Twice daily
+    await tester.tap(find.text('Family (Mobile)'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('+ Add / Update Medicine Remotely'));
+    await tester.tap(find.text('+ Add / Update Medicine Remotely'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'Atorvastatin 10mg');
+    await tester.ensureVisible(find.text('Twice daily'));
+    await tester.tap(find.text('Twice daily'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Save & Sync Alarm'));
+    await tester.tap(find.text('Save & Sync Alarm'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Atorvastatin 10mg'), findsOneWidget);
+    expect(find.textContaining('Twice daily'), findsOneWidget);
+
+    // Edit time & frequency from Family dashboard
+    await tester.ensureVisible(find.text('Edit').last);
+    await tester.tap(find.text('Edit').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(2), '9:30 PM');
+    await tester.ensureVisible(find.text('Three times daily'));
+    await tester.tap(find.text('Three times daily'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save & Sync Alarm'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('9:30 PM • Three times daily'), findsOneWidget);
+
+    // Switch to Senior Intermediate -> MedicinesScreen shows updated medicine
+    await tester.ensureVisible(find.text('Senior (Mobile)'));
+    await tester.tap(find.text('Senior (Mobile)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View: Simple'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Intermediate Mode (Guided Cards)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('My Medicines & Health'));
+    await tester.tap(find.text('My Medicines & Health'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Atorvastatin 10mg'), findsOneWidget);
+    expect(find.text('9:30 PM • Three times daily'), findsOneWidget);
+
+    // Ring medicine alarm on Senior & mark taken to stop alarm
+    await tester.ensureVisible(find.text('Test Medicine Alarm Ring'));
+    await tester.tap(find.text('Test Medicine Alarm Ring'));
+    await tester.pumpAndSettle();
+    expect(alarmRinger.medicineAlarmStartCount, 1);
+    expect(find.textContaining('MEDICINE ALARM:'), findsOneWidget);
+
+    await tester.tap(find.text('Take Now & Stop Alarm'));
+    await tester.pumpAndSettle();
+    expect(alarmRinger.isRinging, isFalse);
+
+    // Family removes Atorvastatin 10mg -> disappears on Senior list too
+    await tester.ensureVisible(find.text('Family (Mobile)'));
+    await tester.tap(find.text('Family (Mobile)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Remove').last);
+    await tester.tap(find.text('Remove').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      repo.medicines.any((m) => m.name == 'Atorvastatin 10mg'),
+      isFalse,
+    );
   });
 }

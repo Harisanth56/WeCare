@@ -62,10 +62,16 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
     );
   }
 
-  Future<void> _showAddMedicineDialog(BuildContext context) {
+  Future<void> _showAddMedicineDialog(
+    BuildContext context, {
+    MedicineItem? existing,
+  }) {
     return showDialog<void>(
       context: context,
-      builder: (_) => _RemoteMedicineDialog(repository: repository),
+      builder: (_) => _RemoteMedicineDialog(
+        repository: repository,
+        existingMedicine: existing,
+      ),
     );
   }
 
@@ -227,6 +233,15 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                           label: const Text('WhatsApp Neighbour'),
                         ),
                         if (sosActive) ...[
+                          if (repository.isSosAlarmRinging)
+                            ElevatedButton.icon(
+                              onPressed: repository.silenceSosAlarm,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: WeCareColors.amberBorder,
+                              ),
+                              icon: const Icon(Icons.volume_off_rounded),
+                              label: const Text('Silence Alarm'),
+                            ),
                           OutlinedButton.icon(
                             onPressed: _openSosPopupManually,
                             icon: const Icon(Icons.medical_information_rounded),
@@ -294,6 +309,121 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
                   icon: const Icon(Icons.medication_liquid_rounded),
                   label: const Text('+ Add / Update Medicine Remotely'),
                 ),
+                const SizedBox(height: 14),
+                const Text(
+                  "Appa's Medicines & Alarms (Synced to Senior)",
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: WeCareColors.charcoalInk,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (repository.medicines.isEmpty)
+                  const Text(
+                    'No medicines scheduled yet. Tap above to add one for Appa.',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: WeCareColors.inkMuted,
+                    ),
+                  )
+                else
+                  ...repository.medicines.map((med) {
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: WeCareColors.cardWhite,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: med.taken
+                              ? WeCareColors.deepSageAccessible
+                              : WeCareColors.warmBorder,
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  med.name,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${med.slotLabel} • ${med.frequency}',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: WeCareColors.deepSageAccessible,
+                                  ),
+                                ),
+                                Text(
+                                  '${med.dosage} • ${med.taken ? "Taken today ✓" : "Alarm active"}',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    color: WeCareColors.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () => _showAddMedicineDialog(
+                                  context,
+                                  existing: med,
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(88, 48),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.edit_rounded, size: 18),
+                                label: const Text('Edit'),
+                              ),
+                              const SizedBox(height: 6),
+                              TextButton.icon(
+                                onPressed: () async {
+                                  await repository.removeMedicine(med.id);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Removed ${med.name} from Appa\'s list & alarms.',
+                                      ),
+                                    ),
+                                  );
+                                },
+                                style: TextButton.styleFrom(
+                                  foregroundColor: WeCareColors.sosCrimsonDark,
+                                  minimumSize: const Size(88, 48),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Remove'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
               ],
             ),
           ),
@@ -820,20 +950,50 @@ class _AddNeighbourDialogState extends State<_AddNeighbourDialog> {
 }
 
 class _RemoteMedicineDialog extends StatefulWidget {
-  const _RemoteMedicineDialog({required this.repository});
+  const _RemoteMedicineDialog({
+    required this.repository,
+    this.existingMedicine,
+  });
 
   final EcosystemRepository repository;
+  final MedicineItem? existingMedicine;
 
   @override
   State<_RemoteMedicineDialog> createState() => _RemoteMedicineDialogState();
 }
 
 class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
-  final TextEditingController _nameCtrl = TextEditingController();
-  final TextEditingController _dosageCtrl =
-      TextEditingController(text: '1 Tablet • After Food');
-  final TextEditingController _slotCtrl =
-      TextEditingController(text: '2:00 PM');
+  static const List<String> _frequencyOptions = <String>[
+    'Once daily',
+    'Twice daily',
+    'Three times daily',
+    'Before sleep',
+    'Weekly',
+  ];
+
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _dosageCtrl;
+  late final TextEditingController _slotCtrl;
+  late int _hour24;
+  late int _minute;
+  late String _frequency;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existingMedicine;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _dosageCtrl = TextEditingController(
+      text: existing?.dosage ?? '1 Tablet • After Food',
+    );
+    _slotCtrl = TextEditingController(text: existing?.slotLabel ?? '2:00 PM');
+    _hour24 = existing?.hour24 ?? 14;
+    _minute = existing?.minute ?? 0;
+    _frequency = existing?.frequency ?? 'Once daily';
+    if (!_frequencyOptions.contains(_frequency)) {
+      _frequency = _frequencyOptions.first;
+    }
+  }
 
   @override
   void dispose() {
@@ -843,29 +1003,101 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
     super.dispose();
   }
 
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: _hour24, minute: _minute),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _hour24 = picked.hour;
+      _minute = picked.minute;
+      _slotCtrl.text = picked.format(context);
+    });
+  }
+
+  void _syncClockFromText(String raw) {
+    final match = RegExp(
+      r'^\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\s*$',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (match == null) return;
+    var hour = int.tryParse(match.group(1) ?? '') ?? _hour24;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final ampm = match.group(3)?.toUpperCase();
+    if (ampm == 'PM' && hour < 12) hour += 12;
+    if (ampm == 'AM' && hour == 12) hour = 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      _hour24 = hour;
+      _minute = minute;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isEditing = widget.existingMedicine != null;
     return AlertDialog(
-      title: const Text('Add / Update Parent Medicine'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _nameCtrl,
-            decoration: const InputDecoration(labelText: 'Medicine Name'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _dosageCtrl,
-            decoration: const InputDecoration(labelText: 'Dosage & Note'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _slotCtrl,
-            decoration:
-                const InputDecoration(labelText: 'Time Label (e.g. 2:00 PM)'),
-          ),
-        ],
+      title: Text(
+        isEditing
+            ? 'Edit Medicine & Alarm Schedule'
+            : 'Add / Update Parent Medicine',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(labelText: 'Medicine Name'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _dosageCtrl,
+              decoration: const InputDecoration(labelText: 'Dosage & Note'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _slotCtrl,
+                    onChanged: _syncClockFromText,
+                    decoration: const InputDecoration(
+                      labelText: 'Alarm Time (e.g. 2:00 PM)',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: _pickTime,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  icon: const Icon(Icons.access_time_rounded),
+                  label: const Text('Pick Time'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Frequency',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: _frequencyOptions.map((freq) {
+                return ChoiceChip(
+                  selected: _frequency == freq,
+                  onSelected: (_) => setState(() => _frequency = freq),
+                  label: Text(freq),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -874,13 +1106,16 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
         ),
         ElevatedButton(
           onPressed: () async {
+            _syncClockFromText(_slotCtrl.text);
             if (_nameCtrl.text.trim().isNotEmpty) {
               await widget.repository.addOrUpdateMedicine(
+                existingId: widget.existingMedicine?.id,
                 name: _nameCtrl.text,
                 dosage: _dosageCtrl.text,
                 slotLabel: _slotCtrl.text,
-                hour24: 14,
-                minute: 0,
+                hour24: _hour24,
+                minute: _minute,
+                frequency: _frequency,
               );
             }
             if (context.mounted) Navigator.of(context).pop();
