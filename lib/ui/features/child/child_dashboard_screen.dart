@@ -1,0 +1,493 @@
+import 'package:flutter/material.dart';
+import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/domain/models/wecare_models.dart';
+import 'package:wecare/l10n/app_localizations.dart';
+import 'package:wecare/ui/core/wecare_theme.dart';
+import 'package:wecare/ui/features/auth/qr_handshake_sheet.dart';
+
+/// Tier 2: Remote Child / Caregiver (Meera in Bengaluru) dashboard.
+class ChildDashboardScreen extends StatelessWidget {
+  const ChildDashboardScreen({
+    super.key,
+    required this.repository,
+    required this.launchService,
+  });
+
+  final EcosystemRepository repository;
+  final ExternalLaunchService launchService;
+
+  Future<void> _showAddNeighbourDialog(BuildContext context) async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final houseCtrl = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Link Nearest Neighbour (No App Needed)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Neighbour Name'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Mobile Number'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: houseCtrl,
+              decoration: const InputDecoration(labelText: 'House / Flat #'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (nameCtrl.text.trim().isNotEmpty &&
+                  phoneCtrl.text.trim().isNotEmpty) {
+                repository.addLinkedNeighbour(
+                  name: nameCtrl.text.trim(),
+                  phone: phoneCtrl.text.trim(),
+                  houseLabel: houseCtrl.text.trim().isEmpty
+                      ? 'Nearby'
+                      : houseCtrl.text.trim(),
+                );
+              }
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Save Number'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    houseCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final sosActive = repository.sosPhase != SosPhase.idle;
+    final unpaidBills = repository.unpaidChildBills;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header Card
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.cardWhite,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: WeCareColors.warmBorder, width: 1.5),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Remote Family Care — Meera (Bengaluru)',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Appa: ${repository.medicalCard.seniorName} (${repository.medicalCard.age}) • Green Park #14',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        color: WeCareColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () =>
+                          launchService.callPhone('+91 98450 00014'),
+                      icon: const Icon(Icons.call_rounded),
+                      label: const Text('Call Appa'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showQrHandshakeAndProfileSheet(
+                        context: context,
+                        repository: repository,
+                      ),
+                      icon: const Icon(Icons.qr_code_2_rounded),
+                      label: Text(l10n.qrHandshakeTitle),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          if (sosActive || repository.missedCheckInAlertActive) ...[
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: sosActive
+                    ? WeCareColors.sosSoftBg
+                    : WeCareColors.amberSoftBg,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: sosActive
+                      ? WeCareColors.sosCrimson
+                      : WeCareColors.amberBorder,
+                  width: 2.5,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sosActive
+                        ? 'URGENT: Appa triggered SOS!'
+                        : 'Missed 10:30 AM Morning Check-In',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: sosActive
+                          ? WeCareColors.sosCrimsonDark
+                          : WeCareColors.charcoalInk,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message Rajesh directly if needed:',
+                    style: const TextStyle(fontSize: 17),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: () => launchService.callPhone(
+                          repository.primaryNeighbour.phone,
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: WeCareColors.sosCrimsonDark,
+                        ),
+                        icon: const Icon(Icons.call_rounded),
+                        label: Text('Call ${repository.primaryNeighbour.name}'),
+                      ),
+                      ElevatedButton.icon(
+                        onPressed: () => launchService.openWhatsApp(
+                          phoneNumber: repository.primaryNeighbour.phone,
+                          message:
+                              'Hi ${repository.primaryNeighbour.name}, this is Meera. Could you please check on Appa at House #14?',
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: WeCareColors.whatsAppGreen,
+                        ),
+                        icon: const Icon(Icons.chat_rounded),
+                        label: const Text('WhatsApp Neighbour'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          // Appa's Care Pulse
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.sageSoftBg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: WeCareColors.deepSageAccessible,
+                width: 1.5,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  "Appa's Care Pulse Today",
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: WeCareColors.deepSageAccessible,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '• Status: ${repository.checkInTimeLabel}\n'
+                  '• Mood: ${repository.mood.name.toUpperCase()}\n'
+                  '• Medicines: ${repository.takenMedicinesCount} / ${repository.medicines.length} Taken\n'
+                  '• Silver Wisdom: Appa helped ${repository.gratitudeWall.length} neighbours this week!',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    height: 1.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Parent Screen Comfort & Mode Lock
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.cardWhite,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: WeCareColors.warmBorder, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Parent Screen Comfort (Remote Control)',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    ChoiceChip(
+                      selected:
+                          repository.seniorViewMode == SeniorViewMode.simple,
+                      onSelected: (_) => repository.setSeniorViewMode(
+                        SeniorViewMode.simple,
+                        bypassLock: true,
+                      ),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'Simple Mode (4 Giant Buttons)',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    ChoiceChip(
+                      selected: repository.seniorViewMode ==
+                          SeniorViewMode.intermediate,
+                      onSelected: (_) => repository.setSeniorViewMode(
+                        SeniorViewMode.intermediate,
+                        bypassLock: true,
+                      ),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'Intermediate Mode (All Cards)',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  value: repository.isModeLocked,
+                  onChanged: repository.setModeLocked,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Lock Screen Mode (Prevent Accidental Switch)',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Family Pays Remotely
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.indigoSoftBg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: WeCareColors.calmIndigo, width: 2),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Family Pays Remotely (Zero Cash at Door)',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: WeCareColors.calmIndigo,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (unpaidBills.isEmpty)
+                  const Text(
+                    'All verified RWA bills are settled! ✓',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                  )
+                else
+                  ...unpaidBills.map((bill) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: WeCareColors.cardWhite,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${bill.partnerName} — ${bill.title}',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Fixed Fee: ₹${bill.feeInr} • ${bill.statusLabel}',
+                              style: const TextStyle(fontSize: 16),
+                            ),
+                            const SizedBox(height: 10),
+                            ElevatedButton.icon(
+                              onPressed: () =>
+                                  repository.payServiceRemotely(bill.id),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: WeCareColors.calmIndigo,
+                              ),
+                              icon: const Icon(Icons.verified_user_rounded),
+                              label: Text('Pay ₹${bill.feeInr} Safely via UPI'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Linked Nearest Neighbours (Zero App Needed)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.cardWhite,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: WeCareColors.warmBorder, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.linkedNeighboursTitle,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l10n.zeroAppNote,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    color: WeCareColors.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ...repository.linkedNeighbours.map((nbr) {
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const CircleAvatar(
+                      backgroundColor: WeCareColors.terracottaSoftBg,
+                      child: Icon(
+                        Icons.person_pin_circle_rounded,
+                        color: WeCareColors.terracottaDark,
+                      ),
+                    ),
+                    title: Text(
+                      '${nbr.name} (${nbr.distanceLabel})',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${nbr.phone} • ${nbr.houseLabel}',
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                  );
+                }),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => _showAddNeighbourDialog(context),
+                  icon: const Icon(Icons.person_add_alt_1_rounded),
+                  label: const Text('+ Add Neighbour Phone Number'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Recent Scam Alerts
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.cardWhite,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: WeCareColors.warmBorder, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Recent Scam Shield Alerts',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                ...repository.scamAlertLog.take(3).map(
+                      (entry) => Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          '• $entry',
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
