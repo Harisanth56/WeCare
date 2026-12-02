@@ -1,29 +1,53 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/local_medicine_notification_service.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
+import 'package:wecare/data/services/supabase_sync_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 
 /// Single reactive source of truth connecting Senior, Child, Volunteer,
-/// Zero-App Linked Neighbours, and Ward 12 RWA + City Impact Portal.
+/// Zero-App Linked Neighbours, Ward 12 RWA + City Impact Portal, Supabase sync,
+/// and offline local mobile medicine notifications.
 class EcosystemRepository extends ChangeNotifier {
   EcosystemRepository({
     SharedPreferences? prefs,
     ScamDetectorService scamDetector = const ScamDetectorService(),
+    SupabaseSyncService? supabaseService,
+    LocalMedicineNotificationService? medicineNotifications,
+    bool startAuthenticated = false,
   })  : _prefs = prefs,
-        _scamDetector = scamDetector {
+        _scamDetector = scamDetector,
+        _supabase = supabaseService ?? SupabaseSyncService(),
+        _medicineNotifications = medicineNotifications ??
+            LocalMedicineNotificationService(enablePlatformPlugin: false) {
+    if (startAuthenticated) {
+      _authStage = AuthEntryStage.authenticated;
+    }
     _hydrateFromPrefs();
   }
 
   final SharedPreferences? _prefs;
   final ScamDetectorService _scamDetector;
+  final SupabaseSyncService _supabase;
+  final LocalMedicineNotificationService _medicineNotifications;
 
   static const String _keyViewMode = 'wecare_view_mode';
   static const String _keyModeLocked = 'wecare_mode_locked';
   static const String _keyLocaleCode = 'wecare_locale';
   static const String _keyRestingToday = 'wecare_resting_today';
   static const String _keyCheckedInToday = 'wecare_checked_in_today';
+  static const String _keyMedicinesJson = 'wecare_medicines_json';
+  static const String _keyPendingOfflineMedSync = 'wecare_pending_med_sync';
+  static const String _keyNeighboursJson = 'wecare_neighbours_json';
+  static const String _keyGeminiApiKey = 'wecare_gemini_api_key';
+
+  String _geminiApiKey = const String.fromEnvironment('GEMINI_API_KEY');
+  AuthEntryStage _authStage = AuthEntryStage.welcome;
+  String? _activeVolunteerKycId;
 
   AppRole _activeRole = AppRole.senior;
   SeniorViewMode _seniorViewMode = SeniorViewMode.simple;
@@ -54,8 +78,9 @@ class EcosystemRepository extends ChangeNotifier {
   int _upiPracticeCompletedCount = 0;
   int _cityScamsPrevented = 1294;
   int _weeklyWisdomExchanges = 14;
+  final List<String> _pendingOfflineMedicineIds = <String>[];
 
-  final MedicalCardInfo _medicalCard = const MedicalCardInfo(
+  MedicalCardInfo _medicalCard = const MedicalCardInfo(
     seniorName: 'Narayanan',
     age: 72,
     bloodGroup: 'O+ Positive',
@@ -72,6 +97,8 @@ class EcosystemRepository extends ChangeNotifier {
       name: 'Morning BP Tablet (Amlodipine)',
       dosage: '5 mg • After Breakfast',
       slotLabel: '8:00 AM',
+      hour24: 8,
+      minute: 0,
       taken: false,
     ),
     const MedicineItem(
@@ -79,6 +106,8 @@ class EcosystemRepository extends ChangeNotifier {
       name: 'Vitamin D3 Supplement',
       dosage: '1 Capsule • After Lunch',
       slotLabel: '1:00 PM',
+      hour24: 13,
+      minute: 0,
       taken: false,
     ),
     const MedicineItem(
@@ -86,6 +115,8 @@ class EcosystemRepository extends ChangeNotifier {
       name: 'Evening Sugar Pill (Metformin)',
       dosage: '500 mg • After Dinner',
       slotLabel: '8:30 PM',
+      hour24: 20,
+      minute: 30,
       taken: false,
     ),
   ];
@@ -292,6 +323,21 @@ class EcosystemRepository extends ChangeNotifier {
     ),
   ];
 
+  final List<CommunityEvent> _communityEvents = <CommunityEvent>[
+    const CommunityEvent(
+      id: 'evt_walk',
+      title: 'Evening Colony Walk with Anitha',
+      whenWhere: 'Today, 5:00 PM • Green Park Gate',
+      rsvpJoined: false,
+    ),
+    const CommunityEvent(
+      id: 'evt_eye',
+      title: 'Free Senior Eye Checkup Camp',
+      whenWhere: 'Sunday, 9:30 AM • Ward 12 RWA Hall',
+      rsvpJoined: false,
+    ),
+  ];
+
   final List<WardSummary> _wardSummaries = const <WardSummary>[
     WardSummary(
       wardName: 'Indiranagar Ward 12',
@@ -314,12 +360,37 @@ class EcosystemRepository extends ChangeNotifier {
   ];
 
   // Getters
+  AuthEntryStage get authStage => _authStage;
+  bool get isSupabaseConfigured => _supabase.isConfigured;
+  bool get isSupabaseConnected => _supabase.isConnected;
+  SupabaseSyncService get supabaseService => _supabase;
+  LocalMedicineNotificationService get medicineNotifications =>
+      _medicineNotifications;
+  int get scheduledOfflineAlarmsCount => _medicineNotifications.scheduledCount;
+
   AppRole get activeRole => _activeRole;
   SeniorViewMode get seniorViewMode => _seniorViewMode;
   SeniorSubRoute get seniorSubRoute => _seniorSubRoute;
   bool get isModeLocked => _isModeLocked;
   bool get extraLargeText => _extraLargeText;
   String get localeCode => _localeCode;
+
+  bool get isVolunteerPendingApproval {
+    if (_activeVolunteerKycId == null) return false;
+    final found = _kycCandidates.where((c) => c.id == _activeVolunteerKycId);
+    if (found.isEmpty) return false;
+    return !found.first.approved;
+  }
+
+  VolunteerKycCandidate? get activeVolunteerCandidate {
+    if (_activeVolunteerKycId == null) {
+      return _kycCandidates.first;
+    }
+    return _kycCandidates.firstWhere(
+      (c) => c.id == _activeVolunteerKycId,
+      orElse: () => _kycCandidates.first,
+    );
+  }
 
   bool get checkedInToday => _checkedInToday;
   String get checkInTimeLabel => _checkInTimeLabel;
@@ -339,6 +410,8 @@ class EcosystemRepository extends ChangeNotifier {
   int get upiPracticeCompletedCount => _upiPracticeCompletedCount;
   int get cityScamsPrevented => _cityScamsPrevented;
   int get weeklyWisdomExchanges => _weeklyWisdomExchanges;
+  List<String> get pendingOfflineMedicineIds =>
+      List.unmodifiable(_pendingOfflineMedicineIds);
 
   MedicalCardInfo get medicalCard => _medicalCard;
   List<MedicineItem> get medicines => List.unmodifiable(_medicines);
@@ -369,7 +442,19 @@ class EcosystemRepository extends ChangeNotifier {
   List<GratitudeNote> get gratitudeWall => List.unmodifiable(_gratitudeWall);
   List<VolunteerKycCandidate> get kycCandidates =>
       List.unmodifiable(_kycCandidates);
+  List<CommunityEvent> get communityEvents =>
+      List.unmodifiable(_communityEvents);
   List<WardSummary> get wardSummaries => List.unmodifiable(_wardSummaries);
+
+  Future<void> initializeServices() async {
+    await _medicineNotifications.initialize(
+      onMedicineTakenFromNotification: (medId) {
+        markMedicineTakenFromNotification(medId);
+      },
+    );
+    await _medicineNotifications.syncDailyReminders(_medicines);
+    await flushOfflineMedicineQueue();
+  }
 
   void _hydrateFromPrefs() {
     final prefs = _prefs;
@@ -387,11 +472,225 @@ class EcosystemRepository extends ChangeNotifier {
     if (_checkedInToday) {
       _checkInTimeLabel = 'Checked in today at 8:15 AM';
     }
+
+    final medsRaw = prefs.getString(_keyMedicinesJson);
+    if (medsRaw != null && medsRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(medsRaw) as List<dynamic>;
+        _medicines
+          ..clear()
+          ..addAll(
+            decoded.map(
+              (e) => MedicineItem.fromJson(e as Map<String, dynamic>),
+            ),
+          );
+      } catch (_) {}
+    }
+
+    final nbrRaw = prefs.getString(_keyNeighboursJson);
+    if (nbrRaw != null && nbrRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(nbrRaw) as List<dynamic>;
+        _linkedNeighbours
+          ..clear()
+          ..addAll(
+            decoded.map(
+              (e) => LinkedNeighbour.fromJson(e as Map<String, dynamic>),
+            ),
+          );
+      } catch (_) {}
+    }
+
+    final pendingList = prefs.getStringList(_keyPendingOfflineMedSync);
+    if (pendingList != null) {
+      _pendingOfflineMedicineIds
+        ..clear()
+        ..addAll(pendingList);
+    }
+
+    final savedGeminiKey = prefs.getString(_keyGeminiApiKey);
+    if (savedGeminiKey != null && savedGeminiKey.trim().isNotEmpty) {
+      _geminiApiKey = savedGeminiKey.trim();
+    }
+  }
+
+  String get geminiApiKey => _geminiApiKey;
+
+  Future<void> setGeminiApiKey(String key) async {
+    _geminiApiKey = key.trim();
+    notifyListeners();
+    await _prefs?.setString(_keyGeminiApiKey, _geminiApiKey);
+  }
+
+  VoiceElderContext buildVoiceContext({
+    bool hasPendingConfirmation = false,
+    String? pendingConfirmationSummary,
+  }) {
+    return VoiceElderContext(
+      seniorName: _medicalCard.seniorName,
+      dueMedicinesCount: dueMedicinesCount,
+      nextMedicineName: nextDueMedicine.name,
+      checkedInToday: _checkedInToday,
+      localeCode: _localeCode,
+      viewMode: _seniorViewMode,
+      hasPendingConfirmation: hasPendingConfirmation,
+      pendingConfirmationSummary: pendingConfirmationSummary,
+    );
+  }
+
+  Future<void> _persistMedicines() async {
+    await _prefs?.setString(
+      _keyMedicinesJson,
+      jsonEncode(_medicines.map((m) => m.toJson()).toList()),
+    );
+    await _medicineNotifications.syncDailyReminders(_medicines);
+  }
+
+  Future<void> _persistNeighbours() async {
+    await _prefs?.setString(
+      _keyNeighboursJson,
+      jsonEncode(_linkedNeighbours.map((n) => n.toJson()).toList()),
+    );
+  }
+
+  // Onboarding & Auth Navigation
+  void setAuthStage(AuthEntryStage stage) {
+    _authStage = stage;
+    notifyListeners();
+  }
+
+  void enterPresenterDemo({AppRole role = AppRole.senior}) {
+    _activeRole = role;
+    _seniorSubRoute = SeniorSubRoute.home;
+    _authStage = AuthEntryStage.authenticated;
+    notifyListeners();
+  }
+
+  Future<void> signOutToWelcome() async {
+    await _supabase.signOut();
+    _authStage = AuthEntryStage.welcome;
+    _seniorSubRoute = SeniorSubRoute.home;
+    notifyListeners();
+  }
+
+  Future<void> completeSeniorSignIn({SeniorViewMode? preferredMode}) async {
+    await _supabase.signInWithQrOrOtpDemo();
+    if (preferredMode != null) {
+      _seniorViewMode = preferredMode;
+    }
+    _activeRole = AppRole.senior;
+    _seniorSubRoute = SeniorSubRoute.home;
+    _authStage = AuthEntryStage.authenticated;
+    notifyListeners();
+  }
+
+  Future<void> completeSeniorOnboarding({
+    required String name,
+    required int age,
+    required String localeCode,
+    required SeniorViewMode viewMode,
+    required String bloodGroup,
+    required String conditions,
+    required String allergies,
+    required String address,
+    required String neighbourName,
+    required String neighbourPhone,
+    required String emergencyContactName,
+    required String emergencyContactPhone,
+  }) async {
+    _medicalCard = _medicalCard.copyWith(
+      seniorName: name.trim().isEmpty ? _medicalCard.seniorName : name.trim(),
+      age: age,
+      bloodGroup: bloodGroup,
+      conditions: conditions,
+      allergies: allergies,
+      address: address,
+      emergencyContactName: emergencyContactName,
+      emergencyContactPhone: emergencyContactPhone,
+    );
+    _localeCode = localeCode;
+    _seniorViewMode = viewMode;
+    if (neighbourName.trim().isNotEmpty && neighbourPhone.trim().isNotEmpty) {
+      _linkedNeighbours.insert(
+        0,
+        LinkedNeighbour(
+          id: 'nbr_${DateTime.now().millisecondsSinceEpoch}',
+          name: neighbourName.trim(),
+          phone: neighbourPhone.trim(),
+          distanceLabel: 'Next Door',
+          houseLabel: 'Linked in Setup',
+          isPrimary: true,
+        ),
+      );
+      await _persistNeighbours();
+    }
+    _activeRole = AppRole.senior;
+    _seniorSubRoute = SeniorSubRoute.home;
+    _authStage = AuthEntryStage.authenticated;
+    notifyListeners();
+    await _supabase.upsertSeniorStatus(
+      seniorId: 'senior_narayanan',
+      fields: {
+        'name': _medicalCard.seniorName,
+        'age': _medicalCard.age,
+        'blood_group': _medicalCard.bloodGroup,
+        'conditions': _medicalCard.conditions,
+        'allergies': _medicalCard.allergies,
+        'address': _medicalCard.address,
+        'view_mode': viewMode.name,
+        'locale_code': localeCode,
+      },
+    );
+  }
+
+  Future<void> signInRole({
+    required AppRole role,
+    String? email,
+    String? password,
+  }) async {
+    if (email != null && password != null && _supabase.isConnected) {
+      await _supabase.signInWithEmail(email: email, password: password);
+    }
+    _activeRole = role;
+    _authStage = AuthEntryStage.authenticated;
+    notifyListeners();
+  }
+
+  Future<void> registerVolunteerWithKyc({
+    required String name,
+    required String addressLabel,
+    required String verificationSummary,
+  }) async {
+    final id = 'kyc_${DateTime.now().millisecondsSinceEpoch}';
+    final candidate = VolunteerKycCandidate(
+      id: id,
+      name: name.trim(),
+      roleLabel: 'Youth Volunteer • Silver Wisdom & Escort Companion',
+      addressLabel: addressLabel.trim(),
+      verificationSummary: verificationSummary.trim(),
+      approved: false,
+    );
+    _kycCandidates.insert(0, candidate);
+    _activeVolunteerKycId = id;
+    _activeRole = AppRole.volunteer;
+    _authStage = AuthEntryStage.authenticated;
+    notifyListeners();
+    await _supabase.insertVolunteerKyc({
+      'id': id,
+      'name': candidate.name,
+      'role_label': candidate.roleLabel,
+      'address_label': candidate.addressLabel,
+      'verification_summary': candidate.verificationSummary,
+      'approved': false,
+    });
   }
 
   void setActiveRole(AppRole role) {
-    if (_activeRole == role) return;
+    if (_activeRole == role && _authStage == AuthEntryStage.authenticated) {
+      return;
+    }
     _activeRole = role;
+    _authStage = AuthEntryStage.authenticated;
     if (role == AppRole.senior) {
       _seniorSubRoute = SeniorSubRoute.home;
     }
@@ -414,12 +713,20 @@ class EcosystemRepository extends ChangeNotifier {
     _seniorSubRoute = SeniorSubRoute.home;
     notifyListeners();
     await _prefs?.setString(_keyViewMode, mode.name);
+    await _supabase.upsertSeniorStatus(
+      seniorId: 'senior_narayanan',
+      fields: {'view_mode': mode.name},
+    );
   }
 
   Future<void> setModeLocked(bool locked) async {
     _isModeLocked = locked;
     notifyListeners();
     await _prefs?.setBool(_keyModeLocked, locked);
+    await _supabase.upsertSeniorStatus(
+      seniorId: 'senior_narayanan',
+      fields: {'is_mode_locked': locked},
+    );
   }
 
   void setExtraLargeText(bool enabled) {
@@ -440,11 +747,23 @@ class EcosystemRepository extends ChangeNotifier {
     _checkInTimeLabel = 'Checked in today — Family notified';
     notifyListeners();
     await _prefs?.setBool(_keyCheckedInToday, true);
+    await _supabase.upsertSeniorStatus(
+      seniorId: 'senior_narayanan',
+      fields: {
+        'checked_in_today': true,
+        'check_in_label': _checkInTimeLabel,
+        'missed_checkin_alert': false,
+      },
+    );
   }
 
   void setMood(MoodOption option) {
     _mood = option;
     notifyListeners();
+    _supabase.upsertSeniorStatus(
+      seniorId: 'senior_narayanan',
+      fields: {'mood': option.name},
+    );
   }
 
   void simulateMissedCheckIn() {
@@ -452,14 +771,36 @@ class EcosystemRepository extends ChangeNotifier {
     _missedCheckInAlertActive = true;
     _checkInTimeLabel = 'Missed 10:30 AM cutoff — Neighbour & Child alerted';
     notifyListeners();
+    _supabase.upsertSeniorStatus(
+      seniorId: 'senior_narayanan',
+      fields: {
+        'checked_in_today': false,
+        'check_in_label': _checkInTimeLabel,
+        'missed_checkin_alert': true,
+      },
+    );
   }
 
   void toggleMedicineTaken(String medicineId) {
     final index = _medicines.indexWhere((m) => m.id == medicineId);
     if (index == -1) return;
     final current = _medicines[index];
-    _medicines[index] = current.copyWith(taken: !current.taken);
+    final updated = current.copyWith(taken: !current.taken);
+    _medicines[index] = updated;
+    if (updated.taken && !_pendingOfflineMedicineIds.contains(updated.id)) {
+      _pendingOfflineMedicineIds.add(updated.id);
+    }
     notifyListeners();
+    _persistMedicines();
+    flushOfflineMedicineQueue();
+  }
+
+  void markMedicineTakenFromNotification(String medicineId) {
+    final index = _medicines.indexWhere((m) => m.id == medicineId);
+    if (index == -1) return;
+    if (!_medicines[index].taken) {
+      toggleMedicineTaken(medicineId);
+    }
   }
 
   void markNextMedicineTaken() {
@@ -467,6 +808,91 @@ class EcosystemRepository extends ChangeNotifier {
     if (!next.taken) {
       toggleMedicineTaken(next.id);
     }
+  }
+
+  /// Remote Medicine Editor used by Daughter Meera in Child Dashboard.
+  Future<void> addOrUpdateMedicine({
+    String? existingId,
+    required String name,
+    required String dosage,
+    required String slotLabel,
+    required int hour24,
+    required int minute,
+  }) async {
+    if (existingId != null) {
+      final index = _medicines.indexWhere((m) => m.id == existingId);
+      if (index != -1) {
+        _medicines[index] = _medicines[index].copyWith(
+          name: name.trim(),
+          dosage: dosage.trim(),
+          slotLabel: slotLabel.trim(),
+          hour24: hour24,
+          minute: minute,
+        );
+      }
+    } else {
+      final item = MedicineItem(
+        id: 'med_${DateTime.now().millisecondsSinceEpoch}',
+        name: name.trim(),
+        dosage: dosage.trim(),
+        slotLabel: slotLabel.trim(),
+        hour24: hour24,
+        minute: minute,
+        taken: false,
+      );
+      _medicines.add(item);
+    }
+    notifyListeners();
+    await _persistMedicines();
+    for (final med in _medicines) {
+      await _supabase.upsertMedicine(
+        seniorId: 'senior_narayanan',
+        fields: {
+          'id': med.id,
+          'name': med.name,
+          'dosage': med.dosage,
+          'slot_label': med.slotLabel,
+          'hour_24': med.hour24,
+          'minute_60': med.minute,
+          'taken': med.taken,
+          'refill_requested': med.refillRequested,
+        },
+      );
+    }
+  }
+
+  Future<void> flushOfflineMedicineQueue() async {
+    await _prefs?.setStringList(
+      _keyPendingOfflineMedSync,
+      _pendingOfflineMedicineIds,
+    );
+    if (!_supabase.isConnected || _pendingOfflineMedicineIds.isEmpty) {
+      return;
+    }
+    final synced = <String>[];
+    for (final medId in List<String>.from(_pendingOfflineMedicineIds)) {
+      final med = _medicines.where((m) => m.id == medId);
+      if (med.isEmpty) {
+        synced.add(medId);
+        continue;
+      }
+      await _supabase.upsertMedicine(
+        seniorId: 'senior_narayanan',
+        fields: {
+          'id': med.first.id,
+          'name': med.first.name,
+          'dosage': med.first.dosage,
+          'slot_label': med.first.slotLabel,
+          'taken': med.first.taken,
+        },
+      );
+      synced.add(medId);
+    }
+    _pendingOfflineMedicineIds.removeWhere(synced.contains);
+    await _prefs?.setStringList(
+      _keyPendingOfflineMedSync,
+      _pendingOfflineMedicineIds,
+    );
   }
 
   void requestMedicineRefill(String medicineId) {
@@ -489,6 +915,7 @@ class EcosystemRepository extends ChangeNotifier {
       ),
     );
     notifyListeners();
+    _persistMedicines();
   }
 
   // SOS 3-second Safe-Cancel Cascade
@@ -520,6 +947,12 @@ class EcosystemRepository extends ChangeNotifier {
     _sosPhase = SosPhase.active;
     _sosSecondsRemaining = 0;
     notifyListeners();
+    _supabase.upsertSosEvent(
+      seniorId: 'senior_narayanan',
+      phase: 'active',
+      sirenMuted: _sirenMuted,
+      whatsappDispatched: _neighbourWhatsAppDispatched,
+    );
   }
 
   void cancelSos() {
@@ -535,6 +968,12 @@ class EcosystemRepository extends ChangeNotifier {
     _sosSecondsRemaining = 3;
     _missedCheckInAlertActive = false;
     notifyListeners();
+    _supabase.upsertSosEvent(
+      seniorId: 'senior_narayanan',
+      phase: 'resolved',
+      sirenMuted: true,
+      whatsappDispatched: _neighbourWhatsAppDispatched,
+    );
   }
 
   void toggleSirenMuted() {
@@ -610,9 +1049,10 @@ class EcosystemRepository extends ChangeNotifier {
       ),
     );
     notifyListeners();
+    _persistNeighbours();
   }
 
-  // Silver Wisdom Two-Way Dignity Exchange
+  // Silver Wisdom & Events
   Future<void> toggleRestingToday() async {
     _restingToday = !_restingToday;
     notifyListeners();
@@ -648,6 +1088,15 @@ class EcosystemRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  void toggleEventRsvp(String eventId) {
+    final index = _communityEvents.indexWhere((e) => e.id == eventId);
+    if (index == -1) return;
+    _communityEvents[index] = _communityEvents[index].copyWith(
+      rsvpJoined: !_communityEvents[index].rsvpJoined,
+    );
+    notifyListeners();
+  }
+
   // Scam Shield & UPI Sandbox
   ScamAnalysisResult runScamAnalysis(String input) {
     final result = _scamDetector.analyze(input);
@@ -674,6 +1123,14 @@ class EcosystemRepository extends ChangeNotifier {
     if (index == -1) return;
     _kycCandidates[index] = _kycCandidates[index].copyWith(approved: true);
     notifyListeners();
+    _supabase.insertVolunteerKyc({
+      'id': candidateId,
+      'name': _kycCandidates[index].name,
+      'role_label': _kycCandidates[index].roleLabel,
+      'address_label': _kycCandidates[index].addressLabel,
+      'verification_summary': _kycCandidates[index].verificationSummary,
+      'approved': true,
+    });
   }
 
   void pushCityScamRule(String ruleText) {
@@ -681,11 +1138,16 @@ class EcosystemRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Executes low-risk Voice Mitr actions directly, or returns false if the
-  /// plan requires explicit 1-step confirmation in the UI first.
-  Future<void> executeConfirmedVoicePlan(VoiceIntentPlan plan) async {
+  /// Executes low-risk Voice Mitr actions directly, or returns after
+  /// explicit 1-step confirmation in the UI.
+  Future<void> executeConfirmedVoicePlan(
+    VoiceIntentPlan plan, {
+    ExternalLaunchService? launchService,
+  }) async {
     switch (plan.actionType) {
       case VoiceActionType.none:
+      case VoiceActionType.confirmPending:
+      case VoiceActionType.cancelPending:
         return;
       case VoiceActionType.openMedicalCard:
         setActiveRole(AppRole.senior);
@@ -733,6 +1195,12 @@ class EcosystemRepository extends ChangeNotifier {
         return;
       case VoiceActionType.triggerSos:
         triggerSosCountdown();
+        return;
+      case VoiceActionType.callDaughter:
+        await launchService?.callPhone(_medicalCard.emergencyContactPhone);
+        return;
+      case VoiceActionType.callPrimaryNeighbour:
+        await launchService?.callPhone(primaryNeighbour.phone);
         return;
     }
   }

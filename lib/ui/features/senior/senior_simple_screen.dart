@@ -6,7 +6,7 @@ import 'package:wecare/l10n/app_localizations.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
 import 'package:wecare/ui/core/wecare_widgets.dart';
 
-/// Zero-learning, single-screen Simple Mode with 4 giant tactile elements.
+/// Zero-learning, single-screen Simple Mode with 4 giant Calm Craft elements.
 class SeniorSimpleScreen extends StatelessWidget {
   const SeniorSimpleScreen({
     super.key,
@@ -28,31 +28,45 @@ class SeniorSimpleScreen extends StatelessWidget {
     final allMedsDone = repository.dueMedicinesCount == 0;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 1. GIANT SOS BANNER (Crimson strictly reserved for SOS, >=7:1 AAA contrast)
+          // 1. GIANT SOS BANNER (Crimson strictly reserved for SOS, >=7:1 AAA)
           Semantics(
             button: true,
             excludeSemantics: true,
             label: '${l10n.sosBannerTitle}. ${l10n.sosBannerSubtitle}',
             child: InkWell(
               onTap: repository.triggerSosCountdown,
-              borderRadius: BorderRadius.circular(22),
+              focusColor: Colors.white.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(24),
               child: Container(
-                constraints: const BoxConstraints(minHeight: 88),
+                constraints: const BoxConstraints(minHeight: 92),
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   color: WeCareColors.sosCrimsonDark,
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: WeCareDecorations.softCardShadow,
                 ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.emergency_share_rounded,
-                      color: Colors.white,
-                      size: 38,
+                    Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.45),
+                          width: 2,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.emergency_share_rounded,
+                        color: Colors.white,
+                        size: 30,
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -94,13 +108,10 @@ class SeniorSimpleScreen extends StatelessWidget {
           // 2. TALK TO WECARE (VOICE MITR)
           Container(
             padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
+            decoration: WeCareDecorations.calmCard(
               color: WeCareColors.terracottaSoftBg,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: WeCareColors.warmTerracotta,
-                width: 2,
-              ),
+              borderColor: WeCareColors.warmTerracotta,
+              borderWidth: 1.75,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -112,17 +123,15 @@ class SeniorSimpleScreen extends StatelessWidget {
                       '${l10n.tapToSpeak}. Handles medicines, plumber, groceries and scam checks by voice.',
                   child: InkWell(
                     onTap: onOpenVoiceMitr,
+                    focusColor: WeCareColors.calmIndigo.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(16),
                     child: Row(
                       children: [
-                        CircleAvatar(
-                          radius: 28,
+                        const CalmIconMedallion(
+                          icon: Icons.mic_rounded,
+                          iconColor: Colors.white,
                           backgroundColor: WeCareColors.terracottaDark,
-                          child: const Icon(
-                            Icons.mic_rounded,
-                            color: Colors.white,
-                            size: 30,
-                          ),
+                          size: 56,
                         ),
                         const SizedBox(width: 14),
                         Expanded(
@@ -131,12 +140,9 @@ class SeniorSimpleScreen extends StatelessWidget {
                             children: [
                               Text(
                                 l10n.tapToSpeak,
-                                style: const TextStyle(
-                                  fontSize: 21,
-                                  fontWeight: FontWeight.w800,
-                                  color: WeCareColors.charcoalInk,
-                                ),
+                                style: Theme.of(context).textTheme.titleLarge,
                               ),
+                              const SizedBox(height: 2),
                               const Text(
                                 'Handles medicines, plumber, groceries & scam checks by voice',
                                 style: TextStyle(
@@ -178,30 +184,57 @@ class SeniorSimpleScreen extends StatelessWidget {
           // 3. I TOOK MY MEDICINE + CALL DAUGHTER MEERA
           Container(
             padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: WeCareColors.cardWhite,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: WeCareColors.deepSageAccessible,
-                width: 2,
-              ),
+            decoration: WeCareDecorations.calmCard(
+              borderColor: WeCareColors.deepSageAccessible,
+              borderWidth: 1.75,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    MedicineProgressRing(
+                      taken: repository.takenMedicinesCount,
+                      total: repository.medicines.length,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            allMedsDone
+                                ? l10n.medsDueCount(0)
+                                : 'Next: ${nextMed.slotLabel}',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            allMedsDone
+                                ? 'All scheduled pills done for today.'
+                                : '${nextMed.name} • ${nextMed.dosage}',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: WeCareColors.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 ElevatedButton.icon(
                   onPressed:
                       allMedsDone ? null : repository.markNextMedicineTaken,
                   style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 70),
-                    backgroundColor: allMedsDone
-                        ? WeCareColors.sageSoftBg
-                        : WeCareColors.deepSageAccessible,
-                    foregroundColor: allMedsDone
-                        ? WeCareColors.deepSageAccessible
-                        : Colors.white,
+                    minimumSize: const Size(double.infinity, 68),
+                    backgroundColor: WeCareColors.deepSageAccessible,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: WeCareColors.sageSoftBg,
+                    disabledForegroundColor: WeCareColors.deepSageAccessible,
                   ),
-                  icon: const Icon(Icons.medication_rounded, size: 30),
+                  icon: const Icon(Icons.medication_rounded, size: 28),
                   label: Text(
                     allMedsDone
                         ? l10n.medsDueCount(0)
@@ -209,16 +242,6 @@ class SeniorSimpleScreen extends StatelessWidget {
                     textAlign: TextAlign.center,
                   ),
                 ),
-                const SizedBox(height: 10),
-                if (!allMedsDone)
-                  Text(
-                    'Next: ${nextMed.name} (${nextMed.dosage})',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: WeCareColors.inkMuted,
-                    ),
-                  ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: () => launchService.callPhone(
@@ -228,11 +251,15 @@ class SeniorSimpleScreen extends StatelessWidget {
                     minimumSize: const Size(double.infinity, 62),
                     side: const BorderSide(
                       color: WeCareColors.calmIndigo,
-                      width: 2,
+                      width: 1.75,
                     ),
                     foregroundColor: WeCareColors.calmIndigo,
                   ),
-                  icon: const Icon(Icons.call_rounded, size: 28),
+                  icon: const CalmAvatarBadge(
+                    initials: 'M',
+                    backgroundColor: WeCareColors.calmIndigo,
+                    radius: 15,
+                  ),
                   label: const Text('Call Daughter Meera'),
                 ),
               ],
@@ -243,23 +270,16 @@ class SeniorSimpleScreen extends StatelessWidget {
           // 4. I'M DOING GOOD TODAY
           Container(
             padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: repository.checkedInToday
-                  ? WeCareColors.sageSoftBg
-                  : WeCareColors.cardWhite,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: WeCareColors.warmBorder,
-                width: 1.5,
-              ),
-            ),
+            decoration: repository.checkedInToday
+                ? WeCareDecorations.calmCard(color: WeCareColors.sageSoftBg)
+                : WeCareDecorations.sunriseHero(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 ElevatedButton.icon(
                   onPressed: repository.logWellnessGood,
                   style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 68),
+                    minimumSize: const Size(double.infinity, 66),
                     backgroundColor: repository.checkedInToday
                         ? WeCareColors.deepSageAccessible
                         : WeCareColors.cardWhite,
@@ -270,13 +290,12 @@ class SeniorSimpleScreen extends StatelessWidget {
                       color: WeCareColors.deepSageAccessible,
                       width: 2,
                     ),
-                    elevation: 0,
                   ),
                   icon: Icon(
                     repository.checkedInToday
                         ? Icons.check_circle_rounded
-                        : Icons.sentiment_satisfied_alt_rounded,
-                    size: 30,
+                        : Icons.wb_sunny_rounded,
+                    size: 28,
                   ),
                   label: Text(
                     repository.checkedInToday
@@ -290,22 +309,21 @@ class SeniorSimpleScreen extends StatelessWidget {
                   spacing: 10,
                   runSpacing: 10,
                   alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     ReadAloudButton(
                       textToRead:
-                          'Good morning Narayanan. ${l10n.medsDueCount(repository.dueMedicinesCount)}. Tap the red SOS button if you need urgent help.',
+                          'Good morning ${repository.medicalCard.seniorName}. ${l10n.medsDueCount(repository.dueMedicinesCount)}. Tap the red SOS button if you need urgent help.',
                       speechService: speechService,
                       localeCode: repository.localeCode,
                     ),
-                    FilterChip(
-                      selected: repository.extraLargeText,
-                      onSelected: repository.setExtraLargeText,
-                      label: const Text(
-                        'Extra-Large Text',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: FilterChip(
+                        selected: repository.extraLargeText,
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onSelected: repository.setExtraLargeText,
+                        label: const Text('Extra-Large Text'),
                       ),
                     ),
                   ],
@@ -330,17 +348,26 @@ class _QuickVoicePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ActionChip(
-      onPressed: onTap,
-      backgroundColor: WeCareColors.cardWhite,
-      side: const BorderSide(color: WeCareColors.terracottaDark, width: 1.5),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      label: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          color: WeCareColors.charcoalInk,
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      label: 'Open Voice Mitr to say $label',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: ActionChip(
+          onPressed: onTap,
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          backgroundColor: WeCareColors.cardWhite,
+          side: const BorderSide(color: WeCareColors.terracottaDark, width: 1.5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          label: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: WeCareColors.charcoalInk,
+            ),
+          ),
         ),
       ),
     );

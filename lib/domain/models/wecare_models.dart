@@ -8,6 +8,16 @@ enum AppRole {
   splitDemo,
 }
 
+enum AuthEntryStage {
+  welcome,
+  seniorAuth,
+  seniorSetup,
+  familyAuth,
+  volunteerAuth,
+  adminAuth,
+  authenticated,
+}
+
 enum SeniorViewMode {
   simple,
   intermediate,
@@ -51,6 +61,8 @@ class MedicineItem {
     required this.dosage,
     required this.slotLabel,
     required this.taken,
+    this.hour24 = 8,
+    this.minute = 0,
     this.refillRequested = false,
   });
 
@@ -59,21 +71,52 @@ class MedicineItem {
   final String dosage;
   final String slotLabel;
   final bool taken;
+  final int hour24;
+  final int minute;
   final bool refillRequested;
 
   MedicineItem copyWith({
+    String? name,
+    String? dosage,
+    String? slotLabel,
     bool? taken,
+    int? hour24,
+    int? minute,
     bool? refillRequested,
   }) {
     return MedicineItem(
       id: id,
-      name: name,
-      dosage: dosage,
-      slotLabel: slotLabel,
+      name: name ?? this.name,
+      dosage: dosage ?? this.dosage,
+      slotLabel: slotLabel ?? this.slotLabel,
       taken: taken ?? this.taken,
+      hour24: hour24 ?? this.hour24,
+      minute: minute ?? this.minute,
       refillRequested: refillRequested ?? this.refillRequested,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'dosage': dosage,
+        'slotLabel': slotLabel,
+        'taken': taken,
+        'hour24': hour24,
+        'minute': minute,
+        'refillRequested': refillRequested,
+      };
+
+  factory MedicineItem.fromJson(Map<String, dynamic> json) => MedicineItem(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        dosage: json['dosage'] as String,
+        slotLabel: json['slotLabel'] as String,
+        taken: json['taken'] as bool? ?? false,
+        hour24: json['hour24'] as int? ?? 8,
+        minute: json['minute'] as int? ?? 0,
+        refillRequested: json['refillRequested'] as bool? ?? false,
+      );
 }
 
 class MedicalCardInfo {
@@ -96,6 +139,29 @@ class MedicalCardInfo {
   final String address;
   final String emergencyContactName;
   final String emergencyContactPhone;
+
+  MedicalCardInfo copyWith({
+    String? seniorName,
+    int? age,
+    String? bloodGroup,
+    String? conditions,
+    String? allergies,
+    String? address,
+    String? emergencyContactName,
+    String? emergencyContactPhone,
+  }) {
+    return MedicalCardInfo(
+      seniorName: seniorName ?? this.seniorName,
+      age: age ?? this.age,
+      bloodGroup: bloodGroup ?? this.bloodGroup,
+      conditions: conditions ?? this.conditions,
+      allergies: allergies ?? this.allergies,
+      address: address ?? this.address,
+      emergencyContactName: emergencyContactName ?? this.emergencyContactName,
+      emergencyContactPhone:
+          emergencyContactPhone ?? this.emergencyContactPhone,
+    );
+  }
 }
 
 class LinkedNeighbour {
@@ -114,6 +180,25 @@ class LinkedNeighbour {
   final String distanceLabel;
   final String houseLabel;
   final bool isPrimary;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'phone': phone,
+        'distanceLabel': distanceLabel,
+        'houseLabel': houseLabel,
+        'isPrimary': isPrimary,
+      };
+
+  factory LinkedNeighbour.fromJson(Map<String, dynamic> json) =>
+      LinkedNeighbour(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        phone: json['phone'] as String,
+        distanceLabel: json['distanceLabel'] as String? ?? 'Nearby',
+        houseLabel: json['houseLabel'] as String? ?? '',
+        isPrimary: json['isPrimary'] as bool? ?? false,
+      );
 }
 
 class ServicePartner {
@@ -278,6 +363,29 @@ class VolunteerKycCandidate {
       addressLabel: addressLabel,
       verificationSummary: verificationSummary,
       approved: approved ?? this.approved,
+    );
+  }
+}
+
+class CommunityEvent {
+  const CommunityEvent({
+    required this.id,
+    required this.title,
+    required this.whenWhere,
+    required this.rsvpJoined,
+  });
+
+  final String id;
+  final String title;
+  final String whenWhere;
+  final bool rsvpJoined;
+
+  CommunityEvent copyWith({bool? rsvpJoined}) {
+    return CommunityEvent(
+      id: id,
+      title: title,
+      whenWhere: whenWhere,
+      rsvpJoined: rsvpJoined ?? this.rsvpJoined,
     );
   }
 }

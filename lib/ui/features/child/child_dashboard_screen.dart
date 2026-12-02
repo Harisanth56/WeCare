@@ -17,62 +17,25 @@ class ChildDashboardScreen extends StatelessWidget {
   final EcosystemRepository repository;
   final ExternalLaunchService launchService;
 
-  Future<void> _showAddNeighbourDialog(BuildContext context) async {
-    final nameCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final houseCtrl = TextEditingController();
-
-    await showDialog<void>(
+  Future<void> _showGeminiKeyDialog(BuildContext context) {
+    return showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Link Nearest Neighbour (No App Needed)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Neighbour Name'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: phoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Mobile Number'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: houseCtrl,
-              decoration: const InputDecoration(labelText: 'House / Flat #'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (nameCtrl.text.trim().isNotEmpty &&
-                  phoneCtrl.text.trim().isNotEmpty) {
-                repository.addLinkedNeighbour(
-                  name: nameCtrl.text.trim(),
-                  phone: phoneCtrl.text.trim(),
-                  houseLabel: houseCtrl.text.trim().isEmpty
-                      ? 'Nearby'
-                      : houseCtrl.text.trim(),
-                );
-              }
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Save Number'),
-          ),
-        ],
-      ),
+      builder: (_) => _GeminiKeyDialog(repository: repository),
     );
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
-    houseCtrl.dispose();
+  }
+
+  Future<void> _showAddNeighbourDialog(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _AddNeighbourDialog(repository: repository),
+    );
+  }
+
+  Future<void> _showAddMedicineDialog(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _RemoteMedicineDialog(repository: repository),
+    );
   }
 
   @override
@@ -146,70 +109,78 @@ class ChildDashboardScreen extends StatelessWidget {
           const SizedBox(height: 14),
 
           if (sosActive || repository.missedCheckInAlertActive) ...[
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: sosActive
-                    ? WeCareColors.sosSoftBg
-                    : WeCareColors.amberSoftBg,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
                   color: sosActive
-                      ? WeCareColors.sosCrimson
-                      : WeCareColors.amberBorder,
-                  width: 2.5,
+                      ? WeCareColors.sosSoftBg
+                      : WeCareColors.amberSoftBg,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: sosActive
+                        ? WeCareColors.sosCrimson
+                        : WeCareColors.amberBorder,
+                    width: 2.5,
+                  ),
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    sosActive
-                        ? 'URGENT: Appa triggered SOS!'
-                        : 'Missed 10:30 AM Morning Check-In',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: sosActive
-                          ? WeCareColors.sosCrimsonDark
-                          : WeCareColors.charcoalInk,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        sosActive
+                            ? 'URGENT: Appa triggered SOS!'
+                            : 'Missed 10:30 AM Morning Check-In',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: sosActive
+                              ? WeCareColors.sosCrimsonDark
+                              : WeCareColors.charcoalInk,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message Rajesh directly if needed:',
-                    style: const TextStyle(fontSize: 17),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      ElevatedButton.icon(
-                        onPressed: () => launchService.callPhone(
-                          repository.primaryNeighbour.phone,
+                    const SizedBox(height: 6),
+                    Text(
+                      'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message Rajesh directly if needed:',
+                      style: const TextStyle(fontSize: 17),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => launchService.callPhone(
+                            repository.primaryNeighbour.phone,
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: WeCareColors.sosCrimsonDark,
+                          ),
+                          icon: const Icon(Icons.call_rounded),
+                          label:
+                              Text('Call ${repository.primaryNeighbour.name}'),
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: WeCareColors.sosCrimsonDark,
+                        ElevatedButton.icon(
+                          onPressed: () => launchService.openWhatsApp(
+                            phoneNumber: repository.primaryNeighbour.phone,
+                            message:
+                                'Hi ${repository.primaryNeighbour.name}, this is Meera. Could you please check on Appa at House #14?',
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: WeCareColors.whatsAppGreen,
+                          ),
+                          icon: const Icon(Icons.chat_rounded),
+                          label: const Text('WhatsApp Neighbour'),
                         ),
-                        icon: const Icon(Icons.call_rounded),
-                        label: Text('Call ${repository.primaryNeighbour.name}'),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () => launchService.openWhatsApp(
-                          phoneNumber: repository.primaryNeighbour.phone,
-                          message:
-                              'Hi ${repository.primaryNeighbour.name}, this is Meera. Could you please check on Appa at House #14?',
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: WeCareColors.whatsAppGreen,
-                        ),
-                        icon: const Icon(Icons.chat_rounded),
-                        label: const Text('WhatsApp Neighbour'),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 14),
@@ -229,12 +200,15 @@ class ChildDashboardScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  "Appa's Care Pulse Today",
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: WeCareColors.deepSageAccessible,
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    "Appa's Care Pulse Today",
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: WeCareColors.deepSageAccessible,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -242,12 +216,19 @@ class ChildDashboardScreen extends StatelessWidget {
                   '• Status: ${repository.checkInTimeLabel}\n'
                   '• Mood: ${repository.mood.name.toUpperCase()}\n'
                   '• Medicines: ${repository.takenMedicinesCount} / ${repository.medicines.length} Taken\n'
+                  '• Offline Pill Alarms: ${repository.scheduledOfflineAlarmsCount} scheduled on Appa\'s phone\n'
                   '• Silver Wisdom: Appa helped ${repository.gratitudeWall.length} neighbours this week!',
                   style: const TextStyle(
                     fontSize: 17,
                     height: 1.5,
                     fontWeight: FontWeight.w600,
                   ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => _showAddMedicineDialog(context),
+                  icon: const Icon(Icons.medication_liquid_rounded),
+                  label: const Text('+ Add / Update Medicine Remotely'),
                 ),
               ],
             ),
@@ -265,47 +246,58 @@ class ChildDashboardScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Parent Screen Comfort (Remote Control)',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Parent Screen Comfort (Remote Control)',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
                   children: [
-                    ChoiceChip(
-                      selected:
-                          repository.seniorViewMode == SeniorViewMode.simple,
-                      onSelected: (_) => repository.setSeniorViewMode(
-                        SeniorViewMode.simple,
-                        bypassLock: true,
-                      ),
-                      label: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 6),
-                        child: Text(
-                          'Simple Mode (4 Giant Buttons)',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: ChoiceChip(
+                        selected:
+                            repository.seniorViewMode == SeniorViewMode.simple,
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onSelected: (_) => repository.setSeniorViewMode(
+                          SeniorViewMode.simple,
+                          bypassLock: true,
+                        ),
+                        label: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            'Simple Mode (4 Giant Buttons)',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                    ChoiceChip(
-                      selected: repository.seniorViewMode ==
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: ChoiceChip(
+                        selected: repository.seniorViewMode ==
+                            SeniorViewMode.intermediate,
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onSelected: (_) => repository.setSeniorViewMode(
                           SeniorViewMode.intermediate,
-                      onSelected: (_) => repository.setSeniorViewMode(
-                        SeniorViewMode.intermediate,
-                        bypassLock: true,
-                      ),
-                      label: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 6),
-                        child: Text(
-                          'Intermediate Mode (All Cards)',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                          bypassLock: true,
+                        ),
+                        label: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            'Intermediate Mode (All Cards)',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),
@@ -338,12 +330,15 @@ class ChildDashboardScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Family Pays Remotely (Zero Cash at Door)',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: WeCareColors.calmIndigo,
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Family Pays Remotely (Zero Cash at Door)',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: WeCareColors.calmIndigo,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -378,14 +373,21 @@ class ChildDashboardScreen extends StatelessWidget {
                               style: const TextStyle(fontSize: 16),
                             ),
                             const SizedBox(height: 10),
-                            ElevatedButton.icon(
-                              onPressed: () =>
-                                  repository.payServiceRemotely(bill.id),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: WeCareColors.calmIndigo,
+                            Semantics(
+                              button: true,
+                              excludeSemantics: true,
+                              label:
+                                  'Pay ₹${bill.feeInr} for ${bill.partnerName} ${bill.title} safely via UPI',
+                              child: ElevatedButton.icon(
+                                onPressed: () =>
+                                    repository.payServiceRemotely(bill.id),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: WeCareColors.calmIndigo,
+                                ),
+                                icon: const Icon(Icons.verified_user_rounded),
+                                label:
+                                    Text('Pay ₹${bill.feeInr} Safely via UPI'),
                               ),
-                              icon: const Icon(Icons.verified_user_rounded),
-                              label: Text('Pay ₹${bill.feeInr} Safely via UPI'),
                             ),
                           ],
                         ),
@@ -486,8 +488,285 @@ class ChildDashboardScreen extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+
+          // Voice Mitr AI Setup (Hidden cleanly in Family view)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: WeCareColors.cardWhite,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: WeCareColors.warmBorder, width: 1.5),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const ExcludeSemantics(
+                      child: Icon(
+                        Icons.auto_awesome_rounded,
+                        color: WeCareColors.terracottaDark,
+                        size: 28,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                            header: true,
+                            child: const Text(
+                              'Voice Mitr AI Companion',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            repository.geminiApiKey.isEmpty
+                                ? 'Mode: Warm Offline Friend (No key needed)'
+                                : 'Mode: Gemini 2.5 Flash Free Tier Active',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: WeCareColors.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                OutlinedButton(
+                  onPressed: () => _showGeminiKeyDialog(context),
+                  child: Text(
+                    repository.geminiApiKey.isEmpty ? 'Add Free Key' : 'Edit Key',
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _GeminiKeyDialog extends StatefulWidget {
+  const _GeminiKeyDialog({required this.repository});
+
+  final EcosystemRepository repository;
+
+  @override
+  State<_GeminiKeyDialog> createState() => _GeminiKeyDialogState();
+}
+
+class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
+  late final TextEditingController _keyCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _keyCtrl = TextEditingController(text: widget.repository.geminiApiKey);
+  }
+
+  @override
+  void dispose() {
+    _keyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Voice Mitr AI Key (Free Gemini Tier)'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Paste a free Google AI Studio Gemini key to enable full human-like conversation & multi-language replies. Leave blank for built-in offline friend mode.',
+            style: TextStyle(fontSize: 15),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _keyCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Gemini API Key (AIza...)',
+              hintText: 'Optional — stored locally on device',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            await widget.repository.setGeminiApiKey('');
+            if (context.mounted) Navigator.of(context).pop();
+          },
+          child: const Text('Use Offline Mode'),
+        ),
+        ElevatedButton(
+          onPressed: () async {
+            await widget.repository.setGeminiApiKey(_keyCtrl.text);
+            if (context.mounted) Navigator.of(context).pop();
+          },
+          child: const Text('Save Key'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddNeighbourDialog extends StatefulWidget {
+  const _AddNeighbourDialog({required this.repository});
+
+  final EcosystemRepository repository;
+
+  @override
+  State<_AddNeighbourDialog> createState() => _AddNeighbourDialogState();
+}
+
+class _AddNeighbourDialogState extends State<_AddNeighbourDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _phoneCtrl = TextEditingController();
+  final TextEditingController _houseCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _houseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Link Nearest Neighbour (No App Needed)'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(labelText: 'Neighbour Name'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _phoneCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'Mobile Number'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _houseCtrl,
+            decoration: const InputDecoration(labelText: 'House / Flat #'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            if (_nameCtrl.text.trim().isNotEmpty &&
+                _phoneCtrl.text.trim().isNotEmpty) {
+              widget.repository.addLinkedNeighbour(
+                name: _nameCtrl.text.trim(),
+                phone: _phoneCtrl.text.trim(),
+                houseLabel: _houseCtrl.text.trim().isEmpty
+                    ? 'Nearby'
+                    : _houseCtrl.text.trim(),
+              );
+            }
+            Navigator.of(context).pop();
+          },
+          child: const Text('Save Number'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RemoteMedicineDialog extends StatefulWidget {
+  const _RemoteMedicineDialog({required this.repository});
+
+  final EcosystemRepository repository;
+
+  @override
+  State<_RemoteMedicineDialog> createState() => _RemoteMedicineDialogState();
+}
+
+class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _dosageCtrl =
+      TextEditingController(text: '1 Tablet • After Food');
+  final TextEditingController _slotCtrl =
+      TextEditingController(text: '2:00 PM');
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _dosageCtrl.dispose();
+    _slotCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add / Update Parent Medicine'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(labelText: 'Medicine Name'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _dosageCtrl,
+            decoration: const InputDecoration(labelText: 'Dosage & Note'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _slotCtrl,
+            decoration:
+                const InputDecoration(labelText: 'Time Label (e.g. 2:00 PM)'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () async {
+            if (_nameCtrl.text.trim().isNotEmpty) {
+              await widget.repository.addOrUpdateMedicine(
+                name: _nameCtrl.text,
+                dosage: _dosageCtrl.text,
+                slotLabel: _slotCtrl.text,
+                hour24: 14,
+                minute: 0,
+              );
+            }
+            if (context.mounted) Navigator.of(context).pop();
+          },
+          child: const Text('Save & Sync Alarm'),
+        ),
+      ],
     );
   }
 }

@@ -3,6 +3,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/local_medicine_notification_service.dart';
+import 'package:wecare/data/services/supabase_sync_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
@@ -11,6 +13,9 @@ import 'package:wecare/ui/core/wecare_theme.dart';
 import 'package:wecare/ui/core/wecare_widgets.dart';
 import 'package:wecare/ui/features/admin/rwa_admin_portal.dart';
 import 'package:wecare/ui/features/auth/qr_handshake_sheet.dart';
+import 'package:wecare/ui/features/auth/role_auth_screen.dart';
+import 'package:wecare/ui/features/auth/senior_auth_screen.dart';
+import 'package:wecare/ui/features/auth/welcome_screen.dart';
 import 'package:wecare/ui/features/child/child_dashboard_screen.dart';
 import 'package:wecare/ui/features/senior/medicines_screen.dart';
 import 'package:wecare/ui/features/senior/safe_digital_helper_screen.dart';
@@ -25,10 +30,18 @@ import 'package:wecare/ui/features/volunteer/volunteer_hub_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  final supabase = SupabaseSyncService();
+  await supabase.initializeIfConfigured();
+  final notifications = LocalMedicineNotificationService();
+  final repo = EcosystemRepository(
+    prefs: prefs,
+    supabaseService: supabase,
+    medicineNotifications: notifications,
+  );
+  await repo.initializeServices();
+
   runApp(
-    WeCareApp(
-      repository: EcosystemRepository(prefs: prefs),
-    ),
+    WeCareApp(repository: repo),
   );
 }
 
@@ -62,13 +75,22 @@ class _WeCareAppState extends State<WeCareApp> {
     super.initState();
     _ownsRepository = widget.repository == null;
     _repository = widget.repository ?? EcosystemRepository();
-    _intentService = widget.intentService ?? VoiceIntentService();
+    _intentService = widget.intentService ??
+        VoiceIntentService(apiKey: _repository.geminiApiKey);
     _speechService = widget.speechService ?? VoiceSpeechService();
     _launchService = widget.launchService ?? const ExternalLaunchService();
+    _repository.addListener(_syncGeminiKey);
+  }
+
+  void _syncGeminiKey() {
+    if (_intentService.apiKey != _repository.geminiApiKey) {
+      _intentService.setApiKey(_repository.geminiApiKey);
+    }
   }
 
   @override
   void dispose() {
+    _repository.removeListener(_syncGeminiKey);
     if (_ownsRepository) {
       _repository.dispose();
     }
@@ -88,12 +110,11 @@ class _WeCareAppState extends State<WeCareApp> {
           ),
           builder: (context, child) {
             final media = MediaQuery.of(context);
-            final factor = _repository.extraLargeText ? 1.18 : 1.0;
             return MediaQuery(
               data: media.copyWith(
-                textScaler: TextScaler.linear(
-                  media.textScaler.scale(1.0) * factor,
-                ),
+                textScaler: _repository.extraLargeText
+                    ? TextScaler.linear(media.textScaler.scale(1.0) * 1.18)
+                    : media.textScaler,
               ),
               child: child ?? const SizedBox.shrink(),
             );
@@ -132,8 +153,117 @@ class WeCareShell extends StatelessWidget {
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
 
+  bool get _isWidescreenRole =>
+      repository.authStage == AuthEntryStage.authenticated &&
+      (repository.activeRole == AppRole.admin ||
+          repository.activeRole == AppRole.splitDemo);
+
   @override
   Widget build(BuildContext context) {
+    final screenContent = _buildCoreContent(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isDesktopStudio = constraints.maxWidth >= 760;
+        if (!isDesktopStudio) {
+          return screenContent;
+        }
+
+        final verticalMargin = constraints.maxHeight < 680 ? 4.0 : 16.0;
+
+        // Studio presentation wrapper on wide desktop Chrome:
+        // External Presenter Bar + centered 440px phone bezel for mobile roles,
+        // or full widescreen for RWA Admin & Live Split View.
+        return Scaffold(
+          backgroundColor: WeCareColors.studioLinen,
+          body: Column(
+            children: [
+              _DesktopPresenterBar(repository: repository),
+              Expanded(
+                child: _isWidescreenRole
+                    ? screenContent
+                    : Center(
+                        child: Container(
+                          width: 440,
+                          margin: EdgeInsets.symmetric(
+                            vertical: verticalMargin,
+                          ),
+                          decoration: BoxDecoration(
+                            color: WeCareColors.warmIvory,
+                            borderRadius: BorderRadius.circular(32),
+                            border: Border.all(
+                              color: WeCareColors.strongBorder,
+                              width: 2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: WeCareColors.charcoalInk.withValues(
+                                  alpha: 0.14,
+                                ),
+                                blurRadius: 32,
+                                offset: const Offset(0, 12),
+                              ),
+                            ],
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: screenContent,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCoreContent(BuildContext context) {
+    if (repository.authStage != AuthEntryStage.authenticated) {
+      switch (repository.authStage) {
+        case AuthEntryStage.welcome:
+          return WelcomeScreen(
+            repository: repository,
+            speechService: speechService,
+            onOpenPresenterProfiles: () => showQrHandshakeAndProfileSheet(
+              context: context,
+              repository: repository,
+            ),
+          );
+        case AuthEntryStage.seniorAuth:
+          return SeniorAuthScreen(
+            repository: repository,
+            speechService: speechService,
+            isSetupFlow: false,
+          );
+        case AuthEntryStage.seniorSetup:
+          return SeniorAuthScreen(
+            repository: repository,
+            speechService: speechService,
+            isSetupFlow: true,
+          );
+        case AuthEntryStage.familyAuth:
+          return RoleAuthScreen(
+            repository: repository,
+            speechService: speechService,
+            initialRole: AppRole.child,
+          );
+        case AuthEntryStage.volunteerAuth:
+          return RoleAuthScreen(
+            repository: repository,
+            speechService: speechService,
+            initialRole: AppRole.volunteer,
+          );
+        case AuthEntryStage.adminAuth:
+          return RoleAuthScreen(
+            repository: repository,
+            speechService: speechService,
+            initialRole: AppRole.admin,
+          );
+        case AuthEntryStage.authenticated:
+          break;
+      }
+    }
+
     if (repository.sosPhase != SosPhase.idle) {
       return SosOverlayScreen(
         repository: repository,
@@ -150,7 +280,7 @@ class WeCareShell extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
-            _TopEcosystemHeader(
+            _CleanConsumerHeader(
               repository: repository,
               l10n: l10n,
             ),
@@ -164,6 +294,7 @@ class WeCareShell extends StatelessWidget {
                   repository: repository,
                   intentService: intentService,
                   speechService: speechService,
+                  launchService: launchService,
                 ),
               ),
           ],
@@ -187,6 +318,7 @@ class WeCareShell extends StatelessWidget {
                       repository: repository,
                       intentService: intentService,
                       speechService: speechService,
+                      launchService: launchService,
                     ),
                   )
                 : SeniorIntermediateScreen(
@@ -233,8 +365,9 @@ class WeCareShell extends StatelessWidget {
   }
 }
 
-class _TopEcosystemHeader extends StatelessWidget {
-  const _TopEcosystemHeader({
+/// Clean consumer header inside the phone — zero developer tabs for seniors.
+class _CleanConsumerHeader extends StatelessWidget {
+  const _CleanConsumerHeader({
     required this.repository,
     required this.l10n,
   });
@@ -250,28 +383,29 @@ class _TopEcosystemHeader extends StatelessWidget {
         : l10n.viewIntermediate;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: const BoxDecoration(
         color: WeCareColors.cardWhite,
         border: Border(
-          bottom: BorderSide(color: WeCareColors.warmBorder, width: 1.5),
+          bottom: BorderSide(color: WeCareColors.warmBorder, width: 1.25),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.volunteer_activism_rounded,
-                  color: WeCareColors.deepSageAccessible,
-                  size: 26,
+          Row(
+            children: [
+              const ExcludeSemantics(
+                child: CalmIconMedallion(
+                  icon: Icons.volunteer_activism_rounded,
+                  iconColor: Colors.white,
+                  backgroundColor: WeCareColors.deepSageAccessible,
+                  size: 40,
                 ),
-                const SizedBox(width: 8),
-                Column(
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -280,99 +414,88 @@ class _TopEcosystemHeader extends StatelessWidget {
                       child: Text(
                         l10n.appTitle,
                         style: const TextStyle(
-                          fontSize: 20,
+                          fontSize: 19,
                           fontWeight: FontWeight.w800,
                           color: WeCareColors.charcoalInk,
                         ),
                       ),
                     ),
                     Text(
-                      l10n.appTagline,
+                      isSenior
+                          ? repository.medicalCard.seniorName
+                          : repository.activeRole.name.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 13,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                         color: WeCareColors.inkMuted,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(width: 14),
-                if (isSenior) ...[
-                  OutlinedButton.icon(
+              ),
+              IconButton(
+                onPressed: () => showQrHandshakeAndProfileSheet(
+                  context: context,
+                  repository: repository,
+                ),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                padding: const EdgeInsets.all(8),
+                tooltip: 'Account & Profiles',
+                icon: const Icon(Icons.account_circle_rounded, size: 28),
+              ),
+              IconButton(
+                onPressed: repository.signOutToWelcome,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                padding: const EdgeInsets.all(8),
+                tooltip: 'Sign Out to Welcome',
+                icon: const Icon(Icons.logout_rounded, size: 24),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (isSenior)
+                Semantics(
+                  button: true,
+                  excludeSemantics: true,
+                  label:
+                      'Screen view: $viewLabel. Double tap to change view mode.',
+                  child: OutlinedButton.icon(
                     onPressed: () => showSafeModePickerSheet(
                       context: context,
                       repository: repository,
                     ),
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(110, 56),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      minimumSize: const Size(48, 48),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     icon: Icon(
                       repository.isModeLocked
                           ? Icons.lock_rounded
                           : Icons.tune_rounded,
-                      size: 20,
+                      size: 18,
                     ),
                     label: Text('View: $viewLabel'),
                   ),
-                  const SizedBox(width: 8),
-                ],
-                OutlinedButton.icon(
-                  onPressed: () => showQrHandshakeAndProfileSheet(
-                    context: context,
-                    repository: repository,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(56, 56),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  icon: const Icon(Icons.qr_code_2_rounded, size: 20),
-                  label: const Text('QR / Profiles'),
                 ),
-                const SizedBox(width: 8),
-                LanguageSwitchPill(
-                  currentLocale: repository.localeCode,
-                  onSelected: repository.setLocaleCode,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _RoleChip(
-                  label: l10n.roleSenior,
-                  selected: repository.activeRole == AppRole.senior,
-                  onTap: () => repository.setActiveRole(AppRole.senior),
-                ),
-                const SizedBox(width: 8),
-                _RoleChip(
-                  label: l10n.roleFamily,
-                  selected: repository.activeRole == AppRole.child,
-                  onTap: () => repository.setActiveRole(AppRole.child),
-                ),
-                const SizedBox(width: 8),
-                _RoleChip(
-                  label: l10n.roleVolunteer,
-                  selected: repository.activeRole == AppRole.volunteer,
-                  onTap: () => repository.setActiveRole(AppRole.volunteer),
-                ),
-                const SizedBox(width: 8),
-                _RoleChip(
-                  label: l10n.roleAdmin,
-                  selected: repository.activeRole == AppRole.admin,
-                  onTap: () => repository.setActiveRole(AppRole.admin),
-                ),
-                const SizedBox(width: 8),
-                _RoleChip(
-                  label: l10n.roleSplitDemo,
-                  selected: repository.activeRole == AppRole.splitDemo,
-                  onTap: () => repository.setActiveRole(AppRole.splitDemo),
-                ),
-              ],
-            ),
+              LanguageSwitchPill(
+                currentLocale: repository.localeCode,
+                onSelected: repository.setLocaleCode,
+              ),
+            ],
           ),
         ],
       ),
@@ -380,8 +503,100 @@ class _TopEcosystemHeader extends StatelessWidget {
   }
 }
 
-class _RoleChip extends StatelessWidget {
-  const _RoleChip({
+/// External presenter toolbar shown only on wide desktop browsers outside the phone frame.
+class _DesktopPresenterBar extends StatelessWidget {
+  const _DesktopPresenterBar({required this.repository});
+
+  final EcosystemRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final isAuth = repository.authStage == AuthEntryStage.authenticated;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      decoration: const BoxDecoration(
+        color: WeCareColors.cardWhite,
+        border: Border(
+          bottom: BorderSide(color: WeCareColors.warmBorder, width: 1.5),
+        ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            const ExcludeSemantics(
+              child: Icon(
+                Icons.desktop_windows_rounded,
+                color: WeCareColors.calmIndigo,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              repository.isSupabaseConnected
+                  ? 'WeCare Studio • Supabase Live Connected'
+                  : 'WeCare Studio Preview • Demo Mode',
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: WeCareColors.charcoalInk,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _PresenterChip(
+                  label: 'Welcome',
+                  selected: repository.authStage == AuthEntryStage.welcome,
+                  onTap: repository.signOutToWelcome,
+                ),
+                _PresenterChip(
+                  label: l10n.roleSenior,
+                  selected: isAuth && repository.activeRole == AppRole.senior,
+                  onTap: () =>
+                      repository.enterPresenterDemo(role: AppRole.senior),
+                ),
+                _PresenterChip(
+                  label: l10n.roleFamily,
+                  selected: isAuth && repository.activeRole == AppRole.child,
+                  onTap: () =>
+                      repository.enterPresenterDemo(role: AppRole.child),
+                ),
+                _PresenterChip(
+                  label: l10n.roleVolunteer,
+                  selected:
+                      isAuth && repository.activeRole == AppRole.volunteer,
+                  onTap: () =>
+                      repository.enterPresenterDemo(role: AppRole.volunteer),
+                ),
+                _PresenterChip(
+                  label: l10n.roleAdmin,
+                  selected: isAuth && repository.activeRole == AppRole.admin,
+                  onTap: () =>
+                      repository.enterPresenterDemo(role: AppRole.admin),
+                ),
+                _PresenterChip(
+                  label: l10n.roleSplitDemo,
+                  selected:
+                      isAuth && repository.activeRole == AppRole.splitDemo,
+                  onTap: () =>
+                      repository.enterPresenterDemo(role: AppRole.splitDemo),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PresenterChip extends StatelessWidget {
+  const _PresenterChip({
     required this.label,
     required this.selected,
     required this.onTap,
@@ -393,19 +608,15 @@ class _RoleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChoiceChip(
-      selected: selected,
-      onSelected: (_) => onTap(),
-      selectedColor: WeCareColors.deepSageAccessible,
-      backgroundColor: WeCareColors.surfaceSubtle,
-      side: BorderSide(
-        color: selected
-            ? WeCareColors.deepSageAccessible
-            : WeCareColors.warmBorder,
-      ),
-      label: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        child: Text(
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ChoiceChip(
+        selected: selected,
+        onSelected: (_) => onTap(),
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        selectedColor: WeCareColors.calmIndigo,
+        backgroundColor: WeCareColors.surfaceSubtle,
+        label: Text(
           label,
           style: TextStyle(
             fontSize: 15,

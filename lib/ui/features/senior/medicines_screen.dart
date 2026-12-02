@@ -40,21 +40,42 @@ class MedicinesScreen extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
+                  decoration: WeCareDecorations.calmCard(
                     color: WeCareColors.sageSoftBg,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: WeCareColors.deepSageAccessible,
-                      width: 1.5,
-                    ),
+                    borderColor: WeCareColors.deepSageAccessible,
                   ),
-                  child: Text(
-                    l10n.medsDueCount(repository.dueMedicinesCount),
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: WeCareColors.charcoalInk,
-                    ),
+                  child: Row(
+                    children: [
+                      MedicineProgressRing(
+                        taken: repository.takenMedicinesCount,
+                        total: repository.medicines.length,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.medsDueCount(repository.dueMedicinesCount),
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: WeCareColors.charcoalInk,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Offline Device Alarms: ${repository.scheduledOfflineAlarmsCount} active even without Wi-Fi',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: WeCareColors.deepSageAccessible,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 14),

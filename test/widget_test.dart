@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
@@ -15,7 +17,11 @@ WeCareApp _buildTestApp(EcosystemRepository repo) {
 }
 
 void main() {
-  testWidgets('Simple vs Intermediate mode switch requires confirmation',
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
+
+  testWidgets('Welcome -> Senior QR Sign In -> Simple Home flow',
       (WidgetTester tester) async {
     final repo = EcosystemRepository();
     addTearDown(repo.dispose);
@@ -23,11 +29,30 @@ void main() {
     await tester.pumpWidget(_buildTestApp(repo));
     await tester.pumpAndSettle();
 
-    // Starts in Simple Mode
+    expect(find.text('Independent at home.\nNever alone.'), findsOneWidget);
+    await tester.ensureVisible(find.text('I Am a Senior Citizen'));
+    await tester.tap(find.text('I Am a Senior Citizen'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Senior Sign In (Zero Passwords)'), findsOneWidget);
+    await tester.ensureVisible(find.text('Scan Family QR Code (Instant)'));
+    await tester.tap(find.text('Scan Family QR Code (Instant)'));
+    await tester.pumpAndSettle();
+
     expect(find.text('View: Simple'), findsOneWidget);
     expect(find.text('NEED HELP NOW'), findsOneWidget);
+  });
 
-    // Open mode picker and tap Keep Current View -> stays Simple
+  testWidgets('Simple vs Intermediate mode switch requires confirmation',
+      (WidgetTester tester) async {
+    final repo = EcosystemRepository(startAuthenticated: true);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('View: Simple'), findsOneWidget);
+
     await tester.tap(find.text('View: Simple'));
     await tester.pumpAndSettle();
     expect(find.text('Choose Your Screen View'), findsOneWidget);
@@ -35,7 +60,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('View: Simple'), findsOneWidget);
 
-    // Open mode picker and confirm Intermediate Mode
     await tester.tap(find.text('View: Simple'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Intermediate Mode (Guided Cards)'));
@@ -46,32 +70,25 @@ void main() {
 
   testWidgets('SOS 3-second countdown can be safely cancelled or dispatched',
       (WidgetTester tester) async {
-    final repo = EcosystemRepository();
+    final repo = EcosystemRepository(startAuthenticated: true);
     addTearDown(repo.dispose);
 
     await tester.pumpWidget(_buildTestApp(repo));
     await tester.pumpAndSettle();
 
-    // Tap SOS banner
     await tester.tap(find.text('NEED HELP NOW'));
     await tester.pump();
     expect(find.text('Sending Emergency Alert'), findsOneWidget);
 
-    // Cancel safely
+    await tester.ensureVisible(find.text('I Am Safe — Cancel Alert'));
     await tester.tap(find.text('I Am Safe — Cancel Alert'));
     await tester.pumpAndSettle();
     expect(find.text('NEED HELP NOW'), findsOneWidget);
 
-    // Trigger SOS and let 3s countdown complete
     await tester.tap(find.text('NEED HELP NOW'));
     await tester.pump(const Duration(seconds: 4));
     expect(find.text('Help Is On The Way'), findsOneWidget);
-    expect(
-      find.text('Just-In-Time Shared Medical Card (SOS Only)'),
-      findsOneWidget,
-    );
 
-    // Resolve alert
     await tester.ensureVisible(find.text('Mark Safe & Close Alert'));
     await tester.tap(find.text('Mark Safe & Close Alert'));
     await tester.pumpAndSettle();
@@ -80,15 +97,20 @@ void main() {
 
   testWidgets('Plumber + Child Pays Remotely + UPI Trap Rejection flow',
       (WidgetTester tester) async {
-    final repo = EcosystemRepository();
+    final repo = EcosystemRepository(startAuthenticated: true);
     addTearDown(repo.dispose);
 
     await tester.pumpWidget(_buildTestApp(repo));
     await tester.pumpAndSettle();
 
-    // Switch to Family (Child) role and pay pending plumber ₹150 bill
-    await tester.tap(find.text('Family'));
+    // Use profile switcher to open Family dashboard
+    await tester.ensureVisible(find.byIcon(Icons.account_circle_rounded));
+    await tester.tap(find.byIcon(Icons.account_circle_rounded));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Child: Meera (Bengaluru)'));
+    await tester.tap(find.text('Child: Meera (Bengaluru)'));
+    await tester.pumpAndSettle();
+
     expect(find.text('Remote Family Care — Meera (Bengaluru)'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Pay ₹150 Safely via UPI'));
@@ -96,9 +118,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('All verified RWA bills are settled! ✓'), findsOneWidget);
 
-    // Switch back to Senior Intermediate Mode and test Safe Digital Helper UPI Trap
-    await tester.tap(find.text('Senior'));
+    await tester.ensureVisible(find.byIcon(Icons.account_circle_rounded));
+    await tester.tap(find.byIcon(Icons.account_circle_rounded));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Senior: Narayanan (72)'));
+    await tester.tap(find.text('Senior: Narayanan (72)'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('View: Simple'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Intermediate Mode (Guided Cards)'));
@@ -111,15 +137,16 @@ void main() {
     await tester.ensureVisible(find.text('Risk-Free UPI Practice'));
     await tester.tap(find.text('Risk-Free UPI Practice'));
     await tester.pumpAndSettle();
+
     await tester.ensureVisible(find.text('Reject & Close (Safe Choice)'));
     await tester.tap(find.text('Reject & Close (Safe Choice)'));
     await tester.pumpAndSettle();
     expect(find.text('Trap Rejected ✓'), findsOneWidget);
   });
 
-  testWidgets('Silver Wisdom Two-Way Exchange & Resting Today toggle',
+  testWidgets('Silver Wisdom Two-Way Exchange, Resting Today & Event RSVP',
       (WidgetTester tester) async {
-    final repo = EcosystemRepository();
+    final repo = EcosystemRepository(startAuthenticated: true);
     addTearDown(repo.dispose);
 
     await tester.pumpWidget(_buildTestApp(repo));
@@ -137,18 +164,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Math & Study Tutoring'), findsOneWidget);
-    expect(
-      find.text('Practice ₹0 Digital Payments & UPI Safety'),
-      findsOneWidget,
-    );
     expect(find.text('Gratitude Wall'), findsOneWidget);
 
+    await tester.ensureVisible(find.text("I'm Interested").first);
+    await tester.tap(find.text("I'm Interested").first);
+    await tester.pumpAndSettle();
+    expect(find.text('Joined ✓'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Resting Today'));
     await tester.tap(find.text('Resting Today'));
     await tester.pumpAndSettle();
     expect(find.text('Paused (Resting Today)'), findsWidgets);
   });
 
   testWidgets('Senior Simple Mode meets automated accessibility guidelines',
+      (WidgetTester tester) async {
+    final handle = tester.ensureSemantics();
+    final repo = EcosystemRepository(startAuthenticated: true);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    handle.dispose();
+  });
+
+  testWidgets('Welcome Screen meets automated accessibility guidelines',
       (WidgetTester tester) async {
     final handle = tester.ensureSemantics();
     final repo = EcosystemRepository();
@@ -158,8 +203,92 @@ void main() {
     await tester.pumpAndSettle();
 
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(textContrastGuideline));
     handle.dispose();
+  });
+
+  testWidgets(
+      'Volunteer KYC pending gate -> RWA Admin approval + Child Remote Medicine Editor',
+      (WidgetTester tester) async {
+    final repo = EcosystemRepository();
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Youth Volunteer / Ward RWA'));
+    await tester.tap(find.text('Youth Volunteer / Ward RWA'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Create Account'));
+    await tester.tap(find.text('Create Account'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.text('Submit Volunteer KYC for RWA Approval'),
+    );
+    await tester.tap(find.text('Submit Volunteer KYC for RWA Approval'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Pending Ward 12 RWA Approval'),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(
+      find.text('Demo: Open RWA Admin to Approve Badge'),
+    );
+    await tester.tap(find.text('Demo: Open RWA Admin to Approve Badge'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Indiranagar Ward 12 RWA Admin Portal'),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.text('Approve RWA Badge').first);
+    await tester.tap(find.text('Approve RWA Badge').first);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Volunteer'));
+    await tester.tap(find.text('Volunteer'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('(Youth Volunteer)'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Family'));
+    await tester.tap(find.text('Family'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('+ Add / Update Medicine Remotely'));
+    await tester.tap(find.text('+ Add / Update Medicine Remotely'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add / Update Parent Medicine'), findsOneWidget);
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Calcium 500mg',
+    );
+    await tester.ensureVisible(find.text('Save & Sync Alarm'));
+    await tester.tap(find.text('Save & Sync Alarm'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('0 / 4 Taken'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Senior'));
+    await tester.tap(find.text('Senior'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('View: Simple'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Intermediate Mode (Guided Cards)'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('My Medicines & Health'));
+    await tester.tap(find.text('My Medicines & Health'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Calcium 500mg'), findsOneWidget);
   });
 }

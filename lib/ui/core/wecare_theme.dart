@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
-/// Warm Paper & Living Day theme tokens (WCAG AAA high-contrast elderly UI).
+/// Warm Paper & Living Day theme tokens (Calm Craft + WCAG AAA >= 7:1).
 class WeCareColors {
   WeCareColors._();
 
   static const Color warmIvory = Color(0xFFFBF7F0);
+  static const Color studioLinen = Color(0xFFF1E9DC);
   static const Color cardWhite = Color(0xFFFFFFFF);
   static const Color surfaceSubtle = Color(0xFFF3EDE2);
-  static const Color warmBorder = Color(0xFFE2DAD0);
-  static const Color strongBorder = Color(0xFF8B928F);
+  static const Color warmBorder = Color(0xFFE5DDD0);
+  static const Color strongBorder = Color(0xFF7D8582);
+
+  static const Color sunriseStart = Color(0xFFFFF8EE);
+  static const Color sunriseEnd = Color(0xFFFCEEE2);
 
   static const Color charcoalInk = Color(0xFF1C2321);
   static const Color inkMuted = Color(0xFF3A4340);
 
   /// Reserved strictly for Emergency SOS and Scam Danger warnings.
   static const Color sosCrimson = Color(0xFFC62828);
-  static const Color sosCrimsonDark = Color(0xFFA61B1B);
+  static const Color sosCrimsonDark = Color(0xFF961515);
   static const Color sosSoftBg = Color(0xFFFFEDEA);
 
   /// Health, medicines, daily check-ins, and safe confirmations.
@@ -25,14 +30,14 @@ class WeCareColors {
 
   /// Community warmth, Voice Mitr, and Silver Wisdom.
   static const Color warmTerracotta = Color(0xFFC85A32);
-  static const Color terracottaDark = Color(0xFF8D3616);
+  static const Color terracottaDark = Color(0xFF7D2E10);
   static const Color terracottaSoftBg = Color(0xFFFFEDE8);
 
   /// Digital safety, Scam Shield, and remote family trust.
   static const Color calmIndigo = Color(0xFF1E4D8C);
   static const Color indigoSoftBg = Color(0xFFECF0FF);
 
-  /// WhatsApp dispatch accent for Zero-App Linked Neighbour actions (WCAG AAA >= 7:1 with white text).
+  /// WhatsApp dispatch accent for Zero-App Linked Neighbour actions (WCAG AAA >= 7:1).
   static const Color whatsAppGreen = Color(0xFF0E5A2B);
   static const Color whatsAppSoftBg = Color(0xFFE7F7ED);
 
@@ -41,14 +46,71 @@ class WeCareColors {
   static const Color amberSoftBg = Color(0xFFFFF6E5);
 }
 
+class WeCareDecorations {
+  WeCareDecorations._();
+
+  static List<BoxShadow> get softCardShadow => [
+        BoxShadow(
+          color: WeCareColors.charcoalInk.withValues(alpha: 0.06),
+          blurRadius: 18,
+          offset: const Offset(0, 6),
+        ),
+      ];
+
+  static BoxDecoration calmCard({
+    Color color = WeCareColors.cardWhite,
+    Color borderColor = WeCareColors.warmBorder,
+    double borderWidth = 1.25,
+    double radius = 24,
+  }) {
+    return BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: borderColor, width: borderWidth),
+      boxShadow: softCardShadow,
+    );
+  }
+
+  static BoxDecoration sunriseHero() {
+    return BoxDecoration(
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [WeCareColors.sunriseStart, WeCareColors.sunriseEnd],
+      ),
+      borderRadius: BorderRadius.circular(24),
+      border: Border.all(color: WeCareColors.warmBorder, width: 1.25),
+      boxShadow: softCardShadow,
+    );
+  }
+}
+
 class WeCareTheme {
   WeCareTheme._();
 
+  static TextStyle monoStyle({
+    double fontSize = 18,
+    FontWeight fontWeight = FontWeight.w700,
+    Color color = WeCareColors.charcoalInk,
+  }) {
+    return GoogleFonts.redHatMono(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+    );
+  }
+
   static ThemeData buildTheme({bool extraLargeText = false}) {
-    final scale = extraLargeText ? 1.12 : 1.0;
+    // Scaling is handled cleanly once in MaterialApp.builder TextScaler so theme
+    // styles and inline styles stay proportional without compounding.
+    const double scale = 1.0;
+
+    final baseTextTheme = GoogleFonts.workSansTextTheme();
+    final headingStyle = GoogleFonts.outfit(color: WeCareColors.charcoalInk);
 
     return ThemeData(
       useMaterial3: true,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       scaffoldBackgroundColor: WeCareColors.warmIvory,
       colorScheme: const ColorScheme(
         brightness: Brightness.light,
@@ -64,7 +126,7 @@ class WeCareTheme {
         onTertiary: Colors.white,
         tertiaryContainer: WeCareColors.indigoSoftBg,
         onTertiaryContainer: Color(0xFF001B3D),
-        error: WeCareColors.sosCrimson,
+        error: WeCareColors.sosCrimsonDark,
         onError: Colors.white,
         errorContainer: WeCareColors.sosSoftBg,
         onErrorContainer: Color(0xFF690007),
@@ -74,48 +136,62 @@ class WeCareTheme {
         onSurfaceVariant: WeCareColors.inkMuted,
         outline: WeCareColors.warmBorder,
       ),
-      textTheme: TextTheme(
-        headlineLarge: TextStyle(
+      textTheme: baseTextTheme.copyWith(
+        headlineLarge: headingStyle.copyWith(
           fontSize: 28 * scale,
           fontWeight: FontWeight.w700,
-          height: 1.28,
-          color: WeCareColors.charcoalInk,
+          height: 1.25,
         ),
-        headlineMedium: TextStyle(
+        headlineMedium: headingStyle.copyWith(
           fontSize: 24 * scale,
           fontWeight: FontWeight.w700,
-          height: 1.3,
-          color: WeCareColors.charcoalInk,
+          height: 1.28,
         ),
-        titleLarge: TextStyle(
+        titleLarge: headingStyle.copyWith(
           fontSize: 21 * scale,
           fontWeight: FontWeight.w700,
-          height: 1.32,
-          color: WeCareColors.charcoalInk,
+          height: 1.3,
         ),
-        titleMedium: TextStyle(
+        titleMedium: headingStyle.copyWith(
           fontSize: 19 * scale,
           fontWeight: FontWeight.w600,
-          height: 1.35,
-          color: WeCareColors.charcoalInk,
+          height: 1.32,
         ),
-        bodyLarge: TextStyle(
+        bodyLarge: GoogleFonts.workSans(
           fontSize: 19 * scale,
           fontWeight: FontWeight.w400,
           height: 1.48,
           color: WeCareColors.charcoalInk,
         ),
-        bodyMedium: TextStyle(
-          fontSize: 18 * scale,
+        bodyMedium: GoogleFonts.workSans(
+          fontSize: 17 * scale,
           fontWeight: FontWeight.w400,
           height: 1.48,
           color: WeCareColors.inkMuted,
         ),
-        labelLarge: TextStyle(
+        bodySmall: GoogleFonts.workSans(
+          fontSize: 15 * scale,
+          fontWeight: FontWeight.w500,
+          height: 1.4,
+          color: WeCareColors.inkMuted,
+        ),
+        labelLarge: GoogleFonts.workSans(
           fontSize: 18 * scale,
           fontWeight: FontWeight.w700,
           height: 1.3,
           color: WeCareColors.charcoalInk,
+        ),
+        labelMedium: GoogleFonts.workSans(
+          fontSize: 15 * scale,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+          color: WeCareColors.charcoalInk,
+        ),
+        labelSmall: GoogleFonts.workSans(
+          fontSize: 15 * scale,
+          fontWeight: FontWeight.w600,
+          height: 1.3,
+          color: WeCareColors.inkMuted,
         ),
       ),
       cardTheme: CardThemeData(
@@ -123,10 +199,10 @@ class WeCareTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           side: const BorderSide(
             color: WeCareColors.warmBorder,
-            width: 1.5,
+            width: 1.25,
           ),
         ),
       ),
@@ -138,12 +214,13 @@ class WeCareTheme {
           foregroundColor: Colors.white,
           disabledBackgroundColor: WeCareColors.surfaceSubtle,
           disabledForegroundColor: WeCareColors.charcoalInk,
-          textStyle: TextStyle(
+          elevation: 0,
+          textStyle: GoogleFonts.workSans(
             fontSize: 18 * scale,
             fontWeight: FontWeight.w700,
           ),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18),
           ),
         ),
       ),
@@ -156,12 +233,12 @@ class WeCareTheme {
           disabledBackgroundColor: WeCareColors.surfaceSubtle,
           disabledForegroundColor: WeCareColors.charcoalInk,
           side: const BorderSide(color: WeCareColors.strongBorder, width: 1.5),
-          textStyle: TextStyle(
+          textStyle: GoogleFonts.workSans(
             fontSize: 18 * scale,
             fontWeight: FontWeight.w700,
           ),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18),
           ),
         ),
       ),
@@ -170,7 +247,7 @@ class WeCareTheme {
           minimumSize: const Size(56, 56),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           foregroundColor: WeCareColors.calmIndigo,
-          textStyle: TextStyle(
+          textStyle: GoogleFonts.workSans(
             fontSize: 17 * scale,
             fontWeight: FontWeight.w700,
           ),
@@ -182,8 +259,8 @@ class WeCareTheme {
         ),
       ),
       chipTheme: ChipThemeData(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        labelStyle: TextStyle(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        labelStyle: GoogleFonts.workSans(
           fontSize: 16 * scale,
           fontWeight: FontWeight.w700,
           color: WeCareColors.charcoalInk,
@@ -193,22 +270,27 @@ class WeCareTheme {
         filled: true,
         fillColor: WeCareColors.cardWhite,
         contentPadding: const EdgeInsets.all(18),
+        labelStyle: GoogleFonts.workSans(
+          fontSize: 17 * scale,
+          fontWeight: FontWeight.w600,
+          color: WeCareColors.inkMuted,
+        ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(
             color: WeCareColors.strongBorder,
             width: 1.5,
           ),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(
             color: WeCareColors.strongBorder,
             width: 1.5,
           ),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(
             color: WeCareColors.calmIndigo,
             width: 2.5,
