@@ -59,7 +59,9 @@ class VoiceSpeechService extends ChangeNotifier {
 
   void _wireTtsCallbacks() {
     try {
-      _tts.awaitSpeakCompletion(true);
+      // Keep awaitSpeakCompletion(false) and rely strictly on our completion/
+      // error/cancel handlers so speakAndWait never double-waits on Android.
+      _tts.awaitSpeakCompletion(false);
       _tts.setCompletionHandler(() {
         _isSpeaking = false;
         _completeSpeakWaiter();
@@ -150,7 +152,12 @@ class VoiceSpeechService extends ChangeNotifier {
         return loc.startsWith(langPrefix);
       }).toList();
 
-      final pool = matching.isNotEmpty ? matching : voices;
+      // Never force an unrelated language voice (e.g. picking another locale)
+      // when the active language voice isn't listed; let setLanguage handle it.
+      if (matching.isEmpty) {
+        _activeVoiceName = 'System ($targetLocale)';
+        return;
+      }
 
       int scoreVoice(Map<String, String> v) {
         final name = (v['name'] ?? '').toLowerCase();
@@ -175,8 +182,8 @@ class VoiceSpeechService extends ChangeNotifier {
         return score;
       }
 
-      pool.sort((a, b) => scoreVoice(b).compareTo(scoreVoice(a)));
-      final chosen = pool.first;
+      matching.sort((a, b) => scoreVoice(b).compareTo(scoreVoice(a)));
+      final chosen = matching.first;
       await _tts.setVoice(chosen);
       _activeVoiceName = chosen['name'] ?? 'Auto';
     } catch (_) {
@@ -217,14 +224,21 @@ class VoiceSpeechService extends ChangeNotifier {
 
     try {
       await _tts.stop();
-      await _tts.setLanguage(ttsLocale);
-      await _pickBestVoice(ttsLocale);
+      var chosenLocale = ttsLocale;
+      try {
+        final dynamic available = await _tts.isLanguageAvailable(ttsLocale);
+        if (available == false && ttsLocale != 'en-IN') {
+          chosenLocale = 'en-IN';
+        }
+      } catch (_) {}
+      await _tts.setLanguage(chosenLocale);
+      await _pickBestVoice(chosenLocale);
       await _tts.setSpeechRate(speechRate);
       await _tts.setPitch(1.03);
       await _tts.setVolume(1.0);
       await _tts.speak(cleaned);
       final maxWaitSeconds =
-          (cleaned.split(' ').length * 0.65).ceil().clamp(3, 20);
+          (cleaned.split(' ').length * 0.65).ceil().clamp(3, 15);
       await waiter.future.timeout(
         Duration(seconds: maxWaitSeconds),
         onTimeout: () {},
@@ -308,6 +322,14 @@ class VoiceSpeechService extends ChangeNotifier {
         return false;
       }
 
+      if (_stt.isListening) {
+        try {
+          await _stt.cancel();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        } catch (_) {}
+      }
+
+      final resolvedLocale = await _resolveSttLocaleId(localeCode);
       _permissionDenied = false;
       _liveTranscript = '';
       _isListening = true;
@@ -315,7 +337,7 @@ class VoiceSpeechService extends ChangeNotifier {
 
       await _stt.listen(
         listenOptions: SpeechListenOptions(
-          localeId: _sttLocale(localeCode),
+          localeId: resolvedLocale,
           partialResults: true,
           listenMode: ListenMode.dictation,
           cancelOnError: false,
@@ -387,6 +409,29 @@ class VoiceSpeechService extends ChangeNotifier {
         return 'ta-IN';
       default:
         return 'en-IN';
+    }
+  }
+
+  Future<String?> _resolveSttLocaleId(String code) async {
+    final desired = _sttLocale(code);
+    try {
+      final locales = await _stt.locales();
+      if (locales.isEmpty) return desired;
+      final desiredNorm = desired.replaceAll('-', '_').toLowerCase();
+      for (final loc in locales) {
+        if (loc.localeId.replaceAll('-', '_').toLowerCase() == desiredNorm) {
+          return loc.localeId;
+        }
+      }
+      final prefix = code.toLowerCase();
+      for (final loc in locales) {
+        if (loc.localeId.toLowerCase().startsWith(prefix)) {
+          return loc.localeId;
+        }
+      }
+      return null; // Fall back to device system default locale cleanly.
+    } catch (_) {
+      return desired;
     }
   }
 
