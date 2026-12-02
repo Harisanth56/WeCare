@@ -505,5 +505,38 @@ void main() {
       expect(plan.actionType, VoiceActionType.openServices);
       expect(plan.spokenReply, contains('verified local services'));
     });
+
+    test('understands Malayalam, Tamil, Hindi & general conversation automatically without wake word',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final repo = EcosystemRepository(startAuthenticated: true);
+      addTearDown(repo.dispose);
+      final fakeLauncher = _FakeExternalLaunchService();
+      final controller = JozzAssistantController(
+        repository: repo,
+        intentService: VoiceIntentService(apiKey: ''),
+        speechService: VoiceSpeechService(enablePlatformPlugins: false),
+        launchService: fakeLauncher,
+        requireWakeWord: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Spoken Malayalam automatically detected -> marks morning medicine & replies in Malayalam
+      await controller.handleSpokenInput('ഞാൻ രാവിലത്തെ മരുന്ന് കഴിച്ചു');
+      expect(repo.medicines.first.taken, isTrue);
+      expect(controller.messages.last.text, contains('രേഖപ്പെടുത്തി'));
+
+      // Spoken Tamil open-ended weather/daily question -> replies in Tamil
+      await controller.handleSpokenInput('இன்று மழை பெய்யுமா?');
+      expect(controller.messages.last.text, contains('அமைதியான'));
+
+      // Spoken Hindi health complaint -> replies empathetically in Hindi
+      await controller.handleSpokenInput('मुझे बहुत सिरदर्द हो रहा है');
+      expect(controller.messages.last.text, contains('आराम'));
+
+      // Spoken Malayalam open-ended conversation about food -> replies in Malayalam
+      await controller.handleSpokenInput('എനിക്ക് ചായ കുടിക്കണം');
+      expect(controller.messages.last.text, contains('വെള്ളം'));
+    });
   });
 }

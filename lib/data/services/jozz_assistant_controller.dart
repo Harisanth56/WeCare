@@ -91,6 +91,7 @@ class JozzAssistantController extends ChangeNotifier {
 
     if (_lastLocaleCode != repository.localeCode) {
       _lastLocaleCode = repository.localeCode;
+      _silentCycles = 0;
       if (_messages.length == 1 && !_messages.first.isUser) {
         _messages[0] = VoiceChatTurn(
           isUser: false,
@@ -100,6 +101,15 @@ class JozzAssistantController extends ChangeNotifier {
           ),
           usedGemini: intentService.hasAiKey,
         );
+      }
+      // Restart active STT immediately so Google Speech switches to ml_IN / hi_IN / ta_IN / en_IN.
+      if (speechService.isListening) {
+        _restartTimer?.cancel();
+        speechService.stopListening().then((_) {
+          if (!_disposed && shouldAutoListen) {
+            _scheduleListen(delayMs: 350);
+          }
+        });
       }
       notifyListeners();
     }
@@ -427,7 +437,8 @@ class JozzAssistantController extends ChangeNotifier {
     );
     notifyListeners();
 
-    final activeLocaleAfterPlan = repository.localeCode;
+    final activeLocaleAfterPlan =
+        resolvedPlan?.replyLocaleCode ?? repository.localeCode;
     await speechService.speakAndWait(
       replyText,
       localeCode: activeLocaleAfterPlan,

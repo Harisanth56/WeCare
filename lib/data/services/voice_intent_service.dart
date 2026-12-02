@@ -133,6 +133,7 @@ class VoiceIntentPlan {
     this.targetName,
     this.payloadText,
     this.targetBool,
+    this.replyLocaleCode,
     this.usedGemini = false,
   });
 
@@ -145,6 +146,7 @@ class VoiceIntentPlan {
   final String? targetName;
   final String? payloadText;
   final bool? targetBool;
+  final String? replyLocaleCode;
   final bool usedGemini;
 }
 
@@ -187,6 +189,35 @@ class VoiceIntentService {
     caseSensitive: false,
     unicode: true,
   );
+
+  /// Detects Malayalam, Tamil, or Hindi from Unicode script or common
+  /// romanized phrases so replies match the user's spoken language.
+  static String detectSpokenLocale(
+    String transcript, {
+    String fallback = 'en',
+  }) {
+    if (RegExp(r'[\u0D00-\u0D7F]').hasMatch(transcript)) return 'ml';
+    if (RegExp(r'[\u0B80-\u0BFF]').hasMatch(transcript)) return 'ta';
+    if (RegExp(r'[\u0900-\u097F]').hasMatch(transcript)) return 'hi';
+
+    final lower = transcript.toLowerCase();
+    if (RegExp(
+      r'\b(sukhamano|sukham|marunnu|gulika|vilikku|vilikk|nanni|enthaanu|enthu|evideyaanu|evide|namaskaram|vellam|chaya|katha|thamasha)\b',
+    ).hasMatch(lower)) {
+      return 'ml';
+    }
+    if (RegExp(
+      r'\b(vanakkam|eppadi|nandri|marundhu|maathirai|koopidu|sollu|enna|enge|thanni|saapadu|kadhai)\b',
+    ).hasMatch(lower)) {
+      return 'ta';
+    }
+    if (RegExp(
+      r'\b(namaste|kaise|kaisi|dawa|dawai|goli|madad|batao|kahan|paani|chai|kahani|shukriya|dhanyawad|haan|nahi)\b',
+    ).hasMatch(lower)) {
+      return 'hi';
+    }
+    return fallback;
+  }
 
   /// Returns text localized for EN / HI / ML / TA voice replies.
   static String tr(
@@ -337,34 +368,58 @@ class VoiceIntentService {
     VoiceElderContext context = const VoiceElderContext(),
   }) async {
     final cleaned = transcript.trim();
-    final lang = context.localeCode;
+    final lang = detectSpokenLocale(cleaned, fallback: context.localeCode);
+    final effectiveContext = lang == context.localeCode
+        ? context
+        : VoiceElderContext(
+            seniorName: context.seniorName,
+            dueMedicinesCount: context.dueMedicinesCount,
+            nextMedicineName: context.nextMedicineName,
+            medicinesSummary: context.medicinesSummary,
+            neighboursSummary: context.neighboursSummary,
+            partnersSummary: context.partnersSummary,
+            checkedInToday: context.checkedInToday,
+            restingToday: context.restingToday,
+            sosActive: context.sosActive,
+            localeCode: lang,
+            viewMode: context.viewMode,
+            hasPendingConfirmation: context.hasPendingConfirmation,
+            pendingConfirmationSummary: context.pendingConfirmationSummary,
+          );
+
     if (cleaned.isEmpty) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
         spokenReply: tr(
           lang,
-          en: 'Hi ${context.seniorName}! I am right here with you. Just talk naturally—ask me to call someone, find any button, check your medicine schedule, book help, or chat.',
-          hi: 'नमस्ते ${context.seniorName}! मैं आपके साथ हूँ। किसी को कॉल करने, कोई बटन खोजने, दवाई पूछने या मदद मंगाने के लिए बस बोलिए।',
-          ml: 'നമസ്കാരം ${context.seniorName}! ഞാൻ ഇവിടെയുണ്ട്. ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കണ്ടെത്താനോ, മരുന്ന് അറിയാനോ സംസാരിക്കൂ.',
-          ta: 'வணக்கம் ${context.seniorName}! நான் இங்கே இருக்கிறேன். யாரையாவது அழைக்க, பட்டனைக் கண்டுபிடிக்க, அல்லது மருந்துகளைக் கேட்கப் பேசுங்கள்.',
+          en: 'Hi ${effectiveContext.seniorName}! I am right here with you. Just talk naturally—ask me to call someone, find any button, check your medicine schedule, book help, or chat.',
+          hi: 'नमस्ते ${effectiveContext.seniorName}! मैं आपके साथ हूँ। किसी को कॉल करने, कोई बटन खोजने, दवाई पूछने या मदद मंगाने के लिए बस बोलिए।',
+          ml: 'നമസ്കാരം ${effectiveContext.seniorName}! ഞാൻ ഇവിടെയുണ്ട്. ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കണ്ടെത്താനോ, മരുന്ന് അറിയാനോ സംസാരിക്കൂ.',
+          ta: 'வணக்கம் ${effectiveContext.seniorName}! நான் இங்கே இருக்கிறேன். யாரையாவது அழைக்க, பட்டனைக் கண்டுபிடிக்க, அல்லது மருந்துகளைக் கேட்கப் பேசுங்கள்.',
         ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
     _recordTurn(true, cleaned);
 
     // Handle verbal Yes/No confirmation immediately when an action is waiting.
-    if (context.hasPendingConfirmation) {
+    if (effectiveContext.hasPendingConfirmation) {
       final verbalDecision = _checkPendingVerbalConfirmation(cleaned, lang);
       if (verbalDecision != null) {
         _recordTurn(false, verbalDecision.spokenReply);
-        return verbalDecision;
+        return VoiceIntentPlan(
+          actionType: verbalDecision.actionType,
+          spokenReply: verbalDecision.spokenReply,
+          requiresConfirmation: verbalDecision.requiresConfirmation,
+          replyLocaleCode: lang,
+        );
       }
     }
 
     // Immediate local safety & sleep shortcuts for zero-latency reliability.
-    if (context.sosActive && _looksLikeCancelSos(cleaned)) {
+    if (effectiveContext.sosActive && _looksLikeCancelSos(cleaned)) {
       final plan = VoiceIntentPlan(
         actionType: VoiceActionType.cancelSos,
         spokenReply: tr(
@@ -375,6 +430,7 @@ class VoiceIntentService {
           ta: 'நீங்கள் பாதுகாப்பாக இருப்பது மகிழ்ச்சி. அவசர எச்சரிக்கையை இப்போது ரத்து செய்கிறேன்.',
         ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
       _recordTurn(false, plan.spokenReply);
       return plan;
@@ -385,12 +441,13 @@ class VoiceIntentService {
         actionType: VoiceActionType.sleepAssistant,
         spokenReply: tr(
           lang,
-          en: 'Anytime, ${context.seniorName}! Just say "Hey Jozz" whenever you need me.',
-          hi: 'कभी भी याद कीजिए, ${context.seniorName}! जरूरत हो तो बस "हे जोस" कहिए।',
-          ml: 'എപ്പോൾ വേണമെങ്കിലും വിളിക്കൂ ${context.seniorName}! ആവശ്യമുള്ളപ്പോൾ "ഹേ ജോസ്" എന്ന് പറയൂ.',
-          ta: 'எப்போது வேண்டுமானாலும் கூப்பிடுங்கள் ${context.seniorName}! தேவைப்பட்டால் "ஹே ஜோஸ்" என்று சொல்லுங்கள்.',
+          en: 'Anytime, ${effectiveContext.seniorName}! Just say "Hey Jozz" whenever you need me.',
+          hi: 'कभी भी याद कीजिए, ${effectiveContext.seniorName}! जरूरत हो तो बस "हे जोस" कहिए।',
+          ml: 'എപ്പോൾ വേണമെങ്കിലും വിളിക്കൂ ${effectiveContext.seniorName}! ആവശ്യമുള്ളപ്പോൾ "ഹേ ജോസ്" എന്ന് പറയൂ.',
+          ta: 'எப்போது வேண்டுமானாலும் கூப்பிடுங்கள் ${effectiveContext.seniorName}! தேவைப்பட்டால் "ஹே ஜோஸ்" என்று சொல்லுங்கள்.',
         ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
       _recordTurn(false, plan.spokenReply);
       return plan;
@@ -398,20 +455,44 @@ class VoiceIntentService {
 
     if (hasAiKey) {
       try {
-        final remote = await _queryRemoteAi(cleaned, context);
+        final remote = await _queryRemoteAi(cleaned, effectiveContext);
         if (remote != null) {
           _lastAiError = null;
           _recordTurn(false, remote.spokenReply, usedGemini: true);
-          return remote;
+          return VoiceIntentPlan(
+            actionType: remote.actionType,
+            spokenReply: remote.spokenReply,
+            requiresConfirmation: remote.requiresConfirmation,
+            confirmLabel: remote.confirmLabel,
+            targetLocaleCode: remote.targetLocaleCode,
+            targetViewMode: remote.targetViewMode,
+            targetName: remote.targetName,
+            payloadText: remote.payloadText,
+            targetBool: remote.targetBool,
+            replyLocaleCode: remote.targetLocaleCode ?? lang,
+            usedGemini: true,
+          );
         }
       } catch (e) {
         _lastAiError = e.toString();
       }
     }
 
-    final offline = resolveOffline(cleaned, context: context);
+    final offline = resolveOffline(cleaned, context: effectiveContext);
     _recordTurn(false, offline.spokenReply);
-    return offline;
+    return VoiceIntentPlan(
+      actionType: offline.actionType,
+      spokenReply: offline.spokenReply,
+      requiresConfirmation: offline.requiresConfirmation,
+      confirmLabel: offline.confirmLabel,
+      targetLocaleCode: offline.targetLocaleCode,
+      targetViewMode: offline.targetViewMode,
+      targetName: offline.targetName,
+      payloadText: offline.payloadText,
+      targetBool: offline.targetBool,
+      replyLocaleCode: offline.replyLocaleCode ?? offline.targetLocaleCode ?? lang,
+      usedGemini: offline.usedGemini,
+    );
   }
 
   bool _looksLikeCancelSos(String transcript) {
@@ -758,7 +839,7 @@ class VoiceIntentService {
     VoiceElderContext context = const VoiceElderContext(),
   }) {
     final lower = transcript.toLowerCase().trim();
-    final lang = context.localeCode;
+    final lang = detectSpokenLocale(transcript, fallback: context.localeCode);
 
     // 0. Sleep / Farewell & SOS safety controls
     if (isSleepCommand(lower)) {
@@ -814,18 +895,39 @@ class VoiceIntentService {
     }
 
     // 1. Emergency / Fall
-    if (lower.contains('help') &&
-            (lower.contains('fell') || lower.contains('fall')) ||
+    if ((lower.contains('help') &&
+            (lower.contains('fell') || lower.contains('fall'))) ||
         lower.contains('emergency') ||
         lower.contains('sos') ||
         lower.contains('chest pain') ||
         lower.contains('dizzy') ||
-        lower.contains('ambulance')) {
-      return const VoiceIntentPlan(
+        lower.contains('ambulance') ||
+        lower.contains('വീണു') ||
+        lower.contains('നെഞ്ചുവേദന') ||
+        lower.contains('തലകറക്ക') ||
+        lower.contains('ആംബുലൻസ്') ||
+        lower.contains('അടിയന്തര') ||
+        lower.contains('गिर गया') ||
+        lower.contains('गिर गई') ||
+        lower.contains('चक्कर') ||
+        lower.contains('बचाओ') ||
+        lower.contains('आपातकाल') ||
+        lower.contains('एम्बुलेंस') ||
+        lower.contains('விழுந்து') ||
+        lower.contains('தலைசுற்ற') ||
+        lower.contains('ஆம்புலன்ஸ்') ||
+        lower.contains('அவசர')) {
+      return VoiceIntentPlan(
         actionType: VoiceActionType.triggerSos,
-        spokenReply:
-            'Stay calm, I am right here. Starting your 3-second emergency alert now—say I am safe or tap the green button if you do not need help.',
+        spokenReply: tr(
+          lang,
+          en: 'Stay calm, I am right here. Starting your 3-second emergency alert now—say I am safe or tap the green button if you do not need help.',
+          hi: 'शांत रहिए, मैं आपके साथ हूँ। मैं अभी 3 सेकंड का आपातकालीन अलर्ट शुरू कर रहा हूँ—मदद न चाहिए तो हरा बटन दबाएँ या बोलें कि मैं ठीक हूँ।',
+          ml: 'ഭയപ്പെടേണ്ട, ഞാൻ ഒപ്പമുണ്ട്. 3 സെക്കൻഡ് അടിയന്തര അലർട്ട് ഇപ്പോൾ തുടങ്ങുന്നു—സഹായം വേണ്ടെങ്കിൽ പച്ച ബട്ടൺ അമർത്തൂ.',
+          ta: 'பதறாதீர்கள், நான் இங்கே இருக்கிறேன். 3 வினாடி அவசர எச்சரிக்கையை இப்போது தொடங்குகிறேன்—உதவி வேண்டாம் என்றால் பச்சை பட்டனைத் தட்டவும்.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
@@ -835,15 +937,38 @@ class VoiceIntentService {
         lower.contains('leak') ||
         lower.contains('pipe') ||
         lower.contains('electrician') ||
-        lower.contains('repair')) {
-      final isElectrician = lower.contains('electrician');
+        lower.contains('repair') ||
+        lower.contains('പ്ലംബർ') ||
+        lower.contains('പൈപ്പ്') ||
+        lower.contains('ടാപ്പ്') ||
+        lower.contains('ഇലക്ട്രീഷ്യൻ') ||
+        lower.contains('प्लंबर') ||
+        lower.contains('नल') ||
+        lower.contains('बिजली') ||
+        lower.contains('பிளம்பர்') ||
+        lower.contains('குழாய்')) {
+      final isElectrician = lower.contains('electrician') ||
+          lower.contains('ഇലക്ട്രീഷ്യൻ') ||
+          lower.contains('बिजली');
       return VoiceIntentPlan(
         actionType: VoiceActionType.requestPlumberConfirm,
         targetName: isElectrician ? 'electrician' : 'plumber',
-        spokenReply:
-            'Oh, a leaking tap is frustrating! I have our RWA-Verified Plumber ready for ₹150 fixed fee, and Meera can pay from Bengaluru. Should I send him now? Just say yes or tap confirm.',
+        spokenReply: tr(
+          lang,
+          en: 'Oh, a leaking tap is frustrating! I have our RWA-Verified Plumber ready for ₹150 fixed fee, and Meera can pay from Bengaluru. Should I send him now? Just say yes or tap confirm.',
+          hi: 'हमारे RWA-सत्यापित प्लंबर ₹150 तय शुल्क पर तैयार हैं और मीरा भुगतान कर सकती हैं। क्या मैं उन्हें अभी भेज दूँ? हाँ कहिए या पुष्टि कीजिए।',
+          ml: 'നമ്മുടെ RWA അംഗീകൃത പ്ലംബർ ₹150 നിശ്ചിത നിരക്കിൽ തയ്യാറാണ്, മീരയ്ക്ക് പേയ്‌മെന്റ് നടത്താം. ഇപ്പോൾ അയക്കട്ടെ? ശരി എന്ന് പറയൂ.',
+          ta: 'RWA அங்கீகரிக்கப்பட்ட பிளம்பர் ₹150 நிலையான கட்டணத்தில் தயாராக உள்ளார், மீரா பணம் செலுத்தலாம். இப்போது அனுப்பட்டா? சரி என்று சொல்லுங்கள்.',
+        ),
         requiresConfirmation: true,
-        confirmLabel: 'Yes, Send Plumber',
+        confirmLabel: tr(
+          lang,
+          en: 'Yes, Send Plumber',
+          hi: 'हाँ, प्लंबर भेजें',
+          ml: 'അതെ, പ്ലംബറെ അയക്കൂ',
+          ta: 'ஆம், பிளம்பரை அனுப்பு',
+        ),
+        replyLocaleCode: lang,
       );
     }
 
@@ -851,23 +976,46 @@ class VoiceIntentService {
     if (lower.contains('grocer') ||
         lower.contains('tiffin') ||
         lower.contains('meal') ||
-        lower.contains('food') ||
         lower.contains('auto') ||
         lower.contains('cab') ||
-        lower.contains('ride')) {
+        lower.contains('ride') ||
+        lower.contains('പലചരക്ക്') ||
+        lower.contains('സാധനങ്ങ') ||
+        lower.contains('ഓട്ടോ') ||
+        lower.contains('രാഷൻ') ||
+        lower.contains('राशन') ||
+        lower.contains('ऑटो') ||
+        lower.contains('மளிகை') ||
+        lower.contains('ஆட்டோ')) {
       final isAuto = lower.contains('auto') ||
           lower.contains('cab') ||
-          lower.contains('ride');
+          lower.contains('ride') ||
+          lower.contains('ഓട്ടോ') ||
+          lower.contains('ऑटो') ||
+          lower.contains('ஆட்டோ');
       final serviceTarget = isAuto ? 'auto' : 'groceries';
       return VoiceIntentPlan(
         actionType: VoiceActionType.requestServiceConfirm,
         targetName: serviceTarget,
         spokenReply: isAuto
-            ? 'Sure, ${context.seniorName}! I can book Colony Auto Stand (Ramesh) at meter rate with zero booking fee. Should I send the request?'
-            : 'I can request Green Park Kirana and Tiffin (₹90 fixed drop, Meera can pay). Would you like me to book it now?',
+            ? tr(
+                lang,
+                en: 'Sure, ${context.seniorName}! I can book Colony Auto Stand (Ramesh) at meter rate with zero booking fee. Should I send the request?',
+                hi: 'ज़रूर ${context.seniorName}! मैं कॉलोनी ऑटो स्टैंड (रमेश) को मीटर दर पर बुक कर सकता हूँ। क्या अभी भेज दूँ?',
+                ml: 'തീർച്ചയായും ${context.seniorName}! മീറ്റർ നിരക്കിൽ കോളനി ഓട്ടോ (രമേശ്) ബുക്ക് ചെയ്യട്ടെ?',
+                ta: 'நிச்சயமாக ${context.seniorName}! காலனி ஆட்டோ (ரமேஷ்) மீட்டர் கட்டணத்தில் பதிவு செய்யட்டுமா?',
+              )
+            : tr(
+                lang,
+                en: 'I can request Green Park Kirana and Tiffin (₹90 fixed drop, Meera can pay). Would you like me to book it now?',
+                hi: 'मैं ग्रीन पार्क किराना और टिफिन मंगा सकता हूँ। क्या अभी ऑर्डर कर दूँ?',
+                ml: 'ഗ്രീൻ പാർക്ക് പലചരക്കും ടിഫിനും ഓർഡർ ചെയ്യട്ടെ? മീരയ്ക്ക് പേ ചെയ്യാം.',
+                ta: 'கிரீன் பார்க் மளிகை மற்றும் டிபன் ஆர்டர் செய்யட்டுமா?',
+              ),
         requiresConfirmation: true,
         confirmLabel:
             isAuto ? 'Yes, Book Auto' : 'Yes, Book Groceries & Tiffin',
+        replyLocaleCode: lang,
       );
     }
 
@@ -875,13 +1023,25 @@ class VoiceIntentService {
     if (lower.contains('refill') ||
         lower.contains('order medicine') ||
         lower.contains('order pill') ||
-        lower.contains('finished my tablets')) {
+        lower.contains('finished my tablets') ||
+        lower.contains('മരുന്ന് തീർന്ന') ||
+        lower.contains('മരുന്ന് ഓർഡർ') ||
+        lower.contains('दवा खत्म') ||
+        lower.contains('दवाई मंगा') ||
+        lower.contains('மருந்து தீர்ந்து') ||
+        lower.contains('மருந்து ஆர்டர்')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.requestMedicineRefill,
         targetName: transcript,
-        spokenReply:
-            'Got it, ${context.seniorName}. I am sending a refill request to Sree Krishna Pharmacy for your medicine right now.',
+        spokenReply: tr(
+          lang,
+          en: 'Got it, ${context.seniorName}. I am sending a refill request to Sree Krishna Pharmacy for your medicine right now.',
+          hi: 'ठीक है ${context.seniorName}। मैं श्री कृष्ण फार्मेसी को आपकी दवाई रिफिल के लिए भेज रहा हूँ।',
+          ml: 'ശരി ${context.seniorName}, മരുന്ന് വീണ്ടും എത്തിക്കാൻ ശ്രീകൃഷ്ണ ഫാർമസിയിലേക്ക് അഭ്യർത്ഥന അയക്കുന്നു.',
+          ta: 'சரி ${context.seniorName}, மருந்து மறு நிரப்பல் கோரிக்கையை ஸ்ரீ கிருஷ்ணா மருந்தகத்திற்கு அனுப்புகிறேன்.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
@@ -890,7 +1050,19 @@ class VoiceIntentService {
             lower.contains('taken') ||
             lower.contains('finished') ||
             lower.contains('had') ||
-            lower.contains('mark')) &&
+            lower.contains('mark') ||
+            lower.contains('കഴിച്ചു') ||
+            lower.contains('എടുത്തു') ||
+            lower.contains('കുടിച്ചു') ||
+            lower.contains('kazhichu') ||
+            lower.contains('eduthu') ||
+            lower.contains('ली') ||
+            lower.contains('लिया') ||
+            lower.contains('खाई') ||
+            lower.contains('खा लिया') ||
+            lower.contains('எடுத்தேன்') ||
+            lower.contains('சாப்பிட்டேன்') ||
+            lower.contains('போட்டுட்டேன்')) &&
         (lower.contains('medicine') ||
             lower.contains('pill') ||
             lower.contains('tablet') ||
@@ -899,9 +1071,22 @@ class VoiceIntentService {
             lower.contains('metformin') ||
             lower.contains('sugar') ||
             lower.contains('bp') ||
-            lower.contains('calcium'))) {
+            lower.contains('calcium') ||
+            lower.contains('മരുന്ന') ||
+            lower.contains('ഗുളിക') ||
+            lower.contains('ടാബ്') ||
+            lower.contains('marunn') ||
+            lower.contains('gulika') ||
+            lower.contains('दवा') ||
+            lower.contains('गोली') ||
+            lower.contains('dawa') ||
+            lower.contains('மருந்த') ||
+            lower.contains('மாத்திரை') ||
+            lower.contains('marundhu'))) {
       final isMorning =
-          lower.contains('morning') && !lower.contains('vitamin') && !lower.contains('evening');
+          (lower.contains('morning') || lower.contains('രാവിലെ') || lower.contains('सुबह') || lower.contains('காலை')) &&
+              !lower.contains('vitamin') &&
+              !lower.contains('evening');
       final isGeneric = !lower.contains('vitamin') &&
           !lower.contains('evening') &&
           !lower.contains('sugar') &&
@@ -912,17 +1097,29 @@ class VoiceIntentService {
       if (isMorning || isGeneric) {
         return VoiceIntentPlan(
           actionType: VoiceActionType.markMorningMedicineTaken,
-          spokenReply:
-              'That is great, ${context.seniorName}! I marked your ${context.nextMedicineName} as taken and updated Meera so she knows you are doing well.',
+          spokenReply: tr(
+            lang,
+            en: 'That is great, ${context.seniorName}! I marked your ${context.nextMedicineName} as taken and updated Meera so she knows you are doing well.',
+            hi: 'बहुत अच्छा ${context.seniorName}! मैंने आपकी ${context.nextMedicineName} ली हुई दर्ज कर मीरा को सूचित कर दिया है।',
+            ml: 'വളരെ നല്ലത് ${context.seniorName}! നിങ്ങളുടെ ${context.nextMedicineName} എടുത്തതായി രേഖപ്പെടുത്തി മീരയെ അറിയിച്ചിട്ടുണ്ട്.',
+            ta: 'மிக நல்லது ${context.seniorName}! உங்கள் ${context.nextMedicineName} எடுத்ததாகப் பதிவு செய்து மீராவுக்குத் தெரிவித்தேன்.',
+          ),
           requiresConfirmation: false,
+          replyLocaleCode: lang,
         );
       }
       return VoiceIntentPlan(
         actionType: VoiceActionType.markSpecificMedicineTaken,
         targetName: transcript,
-        spokenReply:
-            'Well done, ${context.seniorName}! I updated your medicine schedule and notified Meera.',
+        spokenReply: tr(
+          lang,
+          en: 'Well done, ${context.seniorName}! I updated your medicine schedule and notified Meera.',
+          hi: 'शाबाश ${context.seniorName}! मैंने आपका दवा शेड्यूल अपडेट कर दिया और मीरा को बता दिया।',
+          ml: 'മിടുക്കൻ ${context.seniorName}! നിങ്ങളുടെ മരുന്ന് പട്ടിക അപ്‌ഡേറ്റ് ചെയ്ത് മീരയെ അറിയിച്ചു.',
+          ta: 'அருமை ${context.seniorName}! மருந்து அட்டவணையைப் புதுப்பித்து மீராவுக்குத் தெரிவித்தேன்.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
@@ -933,15 +1130,29 @@ class VoiceIntentService {
         lower.contains('what pill') ||
         lower.contains('which pill') ||
         lower.contains('next medicine') ||
-        lower.contains('medicine list')) {
+        lower.contains('medicine list') ||
+        lower.contains('മരുന്ന') ||
+        lower.contains('ഗുളിക') ||
+        lower.contains('marunn') ||
+        lower.contains('दवा') ||
+        lower.contains('दवाई') ||
+        lower.contains('गोली') ||
+        lower.contains('மருந்த') ||
+        lower.contains('மாத்திரை')) {
       final summary = context.medicinesSummary.isNotEmpty
           ? context.medicinesSummary
-          : 'You have ${context.dueMedicinesCount} medicines left today. Your next one is ${context.nextMedicineName}.';
+          : '${context.dueMedicinesCount} medicines left today (${context.nextMedicineName}).';
       return VoiceIntentPlan(
         actionType: VoiceActionType.readMedicineSchedule,
-        spokenReply:
-            'Here is your medicine schedule, ${context.seniorName}: $summary',
+        spokenReply: tr(
+          lang,
+          en: 'Here is your medicine schedule, ${context.seniorName}: $summary',
+          hi: 'यहाँ आपकी दवाई का समय है ${context.seniorName}: $summary',
+          ml: 'നിങ്ങളുടെ മരുന്ന് വിവരങ്ങൾ ഇതാ ${context.seniorName}: $summary',
+          ta: 'உங்கள் மருந்து அட்டவணை இதோ ${context.seniorName}: $summary',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
@@ -951,24 +1162,46 @@ class VoiceIntentService {
         lower.contains('pill') ||
         lower.contains('tablet')) {
       final msg = context.dueMedicinesCount == 0
-          ? 'Yes! All your scheduled medicines are done for today, ${context.seniorName}. I opened your medicine screen so you can see.'
-          : 'You still have ${context.dueMedicinesCount} medicine due today, starting with ${context.nextMedicineName}. Let me open your Medicines screen.';
+          ? tr(
+              lang,
+              en: 'Yes! All your scheduled medicines are done for today, ${context.seniorName}. I opened your medicine screen so you can see.',
+              hi: 'हाँ ${context.seniorName}, आज की सभी दवाइयाँ पूरी हो चुकी हैं। मैंने आपका दवा स्क्रीन खोल दिया है।',
+              ml: 'അതെ ${context.seniorName}, ഇന്നത്തെ എല്ലാ മരുന്നുകളും എടുത്തുകഴിഞ്ഞു. ഞാൻ മരുന്ന് പേജ് തുറന്നിട്ടുണ്ട്.',
+              ta: 'ஆம் ${context.seniorName}, இன்றைய அனைத்து மருந்துகளும் முடிந்துவிட்டன.',
+            )
+          : tr(
+              lang,
+              en: 'You still have ${context.dueMedicinesCount} medicine due today, starting with ${context.nextMedicineName}. Let me open your Medicines screen.',
+              hi: 'आज अभी ${context.dueMedicinesCount} दवाई बाकी है (${context.nextMedicineName})। मैंने दवा स्क्रीन खोल दिया है।',
+              ml: 'ഇന്ന് ഇനി ${context.dueMedicinesCount} മരുന്ന് ബാക്കിയുണ്ട് (${context.nextMedicineName}). ഞാൻ മരുന്ന് പേജ് തുറക്കാം.',
+              ta: 'இன்று இன்னும் ${context.dueMedicinesCount} மருந்து உள்ளது (${context.nextMedicineName}).',
+            );
       return VoiceIntentPlan(
         actionType: VoiceActionType.openMedicalCard,
         spokenReply: msg,
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
     if (lower.contains('medical card') ||
         lower.contains('blood group') ||
         lower.contains('allergy') ||
-        lower.contains('allergies')) {
-      return const VoiceIntentPlan(
+        lower.contains('allergies') ||
+        lower.contains('മെഡിക്കൽ') ||
+        lower.contains('ബ്ലഡ്') ||
+        lower.contains('അലർജി')) {
+      return VoiceIntentPlan(
         actionType: VoiceActionType.openMedicalCard,
-        spokenReply:
-            'Here is your Medical Card with your blood group, allergies, and medicines.',
+        spokenReply: tr(
+          lang,
+          en: 'Here is your Medical Card with your blood group, allergies, and medicines.',
+          hi: 'यहाँ आपका मेडिकल कार्ड है जिसमें ब्लड ग्रुप, एलर्जी और दवाइयाँ हैं।',
+          ml: 'നിങ്ങളുടെ ബ്ലഡ് ഗ്രൂപ്പ്, അലർജി, മരുന്നുകൾ എന്നിവയടങ്ങിയ മെഡിക്കൽ കാർഡ് ഇതാ.',
+          ta: 'உங்கள் இரத்த வகை, ஒவ்வாமை மற்றும் மருந்துகள் கொண்ட மருத்துவ அட்டை இதோ.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
@@ -1308,65 +1541,141 @@ class VoiceIntentService {
       );
     }
 
-    // 13. Warm conversational friend mode (Alexa / Gemini style)
+    // 13. Warm conversational friend mode (EN / ML / TA / HI) & Open-Ended Brain
     if (lower.contains('how are you') ||
         lower.contains('how r u') ||
-        lower.contains('doing today')) {
+        lower.contains('doing today') ||
+        lower.contains('സുഖമാണോ') ||
+        lower.contains('സുഖം തന്നെയോ') ||
+        lower.contains('എന്തൊക്കെയുണ്ട') ||
+        lower.contains('sukhamano') ||
+        lower.contains('कैसे हो') ||
+        lower.contains('कैसी हो') ||
+        lower.contains('क्या हाल') ||
+        lower.contains('எப்படி இருக்கீ') ||
+        lower.contains('நலமா') ||
+        lower.contains('eppadi')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
-        spokenReply:
-            'I am doing great, ${context.seniorName}, especially now that we are chatting! How are you feeling today—did you sleep well and have your tea?',
+        spokenReply: tr(
+          lang,
+          en: 'I am doing great, ${context.seniorName}, especially now that we are talking! How are you feeling today—did you rest well and have your tea?',
+          hi: 'मैं बहुत अच्छा हूँ ${context.seniorName}, आपसे बात करके और अच्छा लगा! आज आप कैसा महसूस कर रहे हैं—क्या आपने चाय पी ली?',
+          ml: 'എനിക്ക് വളരെ സുഖമാണ് ${context.seniorName}! നിങ്ങളോട് സംസാരിക്കാൻ കഴിഞ്ഞതിൽ സന്തോഷം. ഇന്ന് നിങ്ങൾക്ക് സുഖമാണോ, ചായ കുടിച്ചോ?',
+          ta: 'நான் நலமாக இருக்கிறேன் ${context.seniorName}! உங்களுடன் பேசுவதில் மகிழ்ச்சி. இன்று நீங்கள் எப்படி இருக்கிறீர்கள்?',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
     if (lower.contains('who are you') ||
         lower.contains('your name') ||
-        lower.contains('what can you do')) {
+        lower.contains('what can you do') ||
+        lower.contains('നീ ആരാ') ||
+        lower.contains('എന്തൊക്കെ ചെയ്യ') ||
+        lower.contains('आप कौन') ||
+        lower.contains('तुम कौन') ||
+        lower.contains('क्या कर सक') ||
+        lower.contains('நீ யார்') ||
+        lower.contains('என்ன செய்ய')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
-        spokenReply:
-            'I am Jozz, your hands-free WeCare friend! You can ask me to call anyone from your contacts, read or mark your medicine schedule, book a verified plumber or groceries, check scam messages, or just keep you company.',
+        spokenReply: tr(
+          lang,
+          en: 'I am Jozz, your WeCare friend! Ask me to call anyone, find any button on screen, read or mark medicines, book a plumber or auto, check scam messages, or talk with me anytime.',
+          hi: 'मैं जोस हूँ, आपका WeCare साथी! आप मुझसे किसी को भी कॉल करने, कोई बटन खोजने, दवाई देखने, प्लंबर बुलाने या यूँ ही बात करने के लिए कह सकते हैं।',
+          ml: 'ഞാൻ ജോസ് ആണ്, നിങ്ങളുടെ WeCare കൂട്ടുകാരൻ! ആരെയെങ്കിലും വിളിക്കാനോ, ബട്ടൺ കാണിക്കാനോ, മരുന്ന് നോക്കാനോ, തട്ടിപ്പ് സന്ദേശം പരിശോധിക്കാനോ എന്നോട് പറയാം.',
+          ta: 'நான் ஜோஸ், உங்கள் WeCare நண்பன்! யாரையாவது அழைக்க, பட்டனைக் காட்ட, மருந்து பார்க்க, அல்லது உங்களுடன் பேச என்னைப் பயன்படுத்தலாம்.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
-    if (lower.contains('joke') || lower.contains('make me laugh')) {
+    if (lower.contains('joke') ||
+        lower.contains('make me laugh') ||
+        lower.contains('തമാശ') ||
+        lower.contains('ചിരി') ||
+        lower.contains('thamasha') ||
+        lower.contains('चुटकुला') ||
+        lower.contains('जोक') ||
+        lower.contains('हंसा') ||
+        lower.contains('ஜோக்') ||
+        lower.contains('நகைச்சுவை')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
-        spokenReply:
-            'Here is a gentle one for you, ${context.seniorName}: Why did the coffee file a police report? Because it got mugged! Tell me another topic if you want a story or another joke.',
+        spokenReply: tr(
+          lang,
+          en: 'Here is a gentle one for you, ${context.seniorName}: Why did the coffee file a police report? Because it got mugged! Ask me for another joke or story anytime.',
+          hi: 'आपके लिए एक हल्का चुटकुला ${context.seniorName}: डॉक्टर ने पूछा नींद कैसे आएगी? मरीज़ बोला, बस फोन चार्जिंग पर रख दीजिए, अपने आप सुकून आ जाएगा!',
+          ml: '${context.seniorName}, ഒരു ചെറിയ തമാശ കേൾക്കൂ: കപ്പിനോട് സ്പൂൺ ചോദിച്ചു നീ എന്താ ചൂടായിരിക്കുന്നേ? കപ്പ് പറഞ്ഞു—നിന്നെ പോലെ എന്നും കറങ്ങിയാൽ ആർക്കായാലും ചൂടാകും!',
+          ta: '${context.seniorName}, ஒரு சின்ன நகைச்சுவை: காபி கப் ஏன் சிரித்தது? ஏனென்றால் சர்க்கரை அதனுடன் இனிப்பாகப் பேசியதாம்!',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
-    if (lower.contains('story') || lower.contains('tell me something')) {
+    if (lower.contains('story') ||
+        lower.contains('tell me something') ||
+        lower.contains('കഥ') ||
+        lower.contains('katha') ||
+        lower.contains('कहानी') ||
+        lower.contains('कथा') ||
+        lower.contains('கதை') ||
+        lower.contains('kadhai')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
-        spokenReply:
-            'Once, an old gardener planted mango saplings every morning even though he knew he might not eat their fruit. When asked why, he smiled and said, I ate mangoes planted by people I never met—this is my thank you to tomorrow.',
+        spokenReply: tr(
+          lang,
+          en: 'Once an old gardener planted mango saplings every morning. Asked why, he smiled: I ate mangoes planted by people before me—this is my thank you to tomorrow.',
+          hi: 'एक बुज़ुर्ग माली हर सुबह आम के पौधे लगाते थे। पूछने पर वे मुस्कुराए और बोले, मैंने पिछली पीढ़ी के लगाए आम खाए हैं, यह कल की पीढ़ी के लिए मेरा धन्यवाद है।',
+          ml: 'ഒരു വൃദ്ധനായ തോട്ടക്കാരൻ എന്നും രാവിലെ മാവിൻതൈകൾ നടുമായിരുന്നു. കാരണം ചോദിച്ചപ്പോൾ അദ്ദേഹം ചിരിച്ചുകൊണ്ട് പറഞ്ഞു: മുൻതലമുറ നട്ട മാങ്ങകൾ ഞാൻ കഴിച്ചു, ഇത് നാളേയ്ക്കുള്ള എന്റെ നന്ദിയാണ്.',
+          ta: 'ஒரு முதிய தோட்டக்காரர் தினமும் மாமரக் கன்றுகள் நட்டார். காரணம் கேட்டபோது, முன்னோர் நட்ட மாம்பழங்களை நான் சாப்பிட்டேன், இது நாளைக்கான என் நன்றி என்றார்.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
-    if (lower.contains('time is it') || lower.contains('what time')) {
+    if (lower.contains('time') ||
+        lower.contains('what day') ||
+        lower.contains('today') && lower.contains('date') ||
+        lower.contains('സമയം') ||
+        lower.contains('മണി') ||
+        lower.contains('ദിവസം') ||
+        lower.contains('समय') ||
+        lower.contains('बजे') ||
+        lower.contains('दिन') ||
+        lower.contains('நேரம்') ||
+        lower.contains('மணி')) {
       final now = DateTime.now();
       final hour12 = now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
       final min = now.minute.toString().padLeft(2, '0');
       final period = now.hour >= 12 ? 'PM' : 'AM';
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
-        spokenReply:
-            'Right now it is $hour12:$min $period, ${context.seniorName}.',
+        spokenReply: tr(
+          lang,
+          en: 'Right now it is $hour12:$min $period, ${context.seniorName}.',
+          hi: '${context.seniorName}, अभी समय $hour12:$min $period है।',
+          ml: '${context.seniorName}, ഇപ്പോൾ സമയം $hour12:$min $period ആണ്.',
+          ta: '${context.seniorName}, இப்போது நேரம் $hour12:$min $period.',
+        ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
     if (lower.contains('thank') ||
         lower.contains('നന്ദി') ||
+        lower.contains('nanni') ||
         lower.contains('धन्यवाद') ||
         lower.contains('शुक्रिया') ||
-        lower.contains('நன்றி')) {
+        lower.contains('shukriya') ||
+        lower.contains('நன்றி') ||
+        lower.contains('nandri')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
         spokenReply: tr(
@@ -1377,6 +1686,7 @@ class VoiceIntentService {
           ta: 'எப்போதும் வரவேற்கிறேன் ${context.seniorName}! உதவிக்கோ பேசுவதற்கோ நான் இங்கே இருக்கிறேன்.',
         ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
@@ -1388,9 +1698,13 @@ class VoiceIntentService {
         lower.contains('good evening') ||
         lower.contains('namaste') ||
         lower.contains('നമസ്കാരം') ||
+        lower.contains('സുപ്രഭാതം') ||
         lower.contains('ഹലോ') ||
+        lower.contains('namaskaram') ||
         lower.contains('नमस्ते') ||
-        lower.contains('வணக்கம்')) {
+        lower.contains('सुप्रभात') ||
+        lower.contains('வணக்கம்') ||
+        lower.contains('vanakkam')) {
       return VoiceIntentPlan(
         actionType: VoiceActionType.none,
         spokenReply: tr(
@@ -1401,20 +1715,171 @@ class VoiceIntentService {
           ta: 'வணக்கம் ${context.seniorName}! உங்கள் குரலைக் கேட்டதில் மகிழ்ச்சி. இன்று நாள் எப்படி போகிறது?',
         ),
         requiresConfirmation: false,
+        replyLocaleCode: lang,
       );
     }
 
-    // Default warm conversational fallback in active local language
+    // Topic-aware open-ended conversation answer for anything else in EN/ML/TA/HI
     return VoiceIntentPlan(
       actionType: VoiceActionType.none,
-      spokenReply: tr(
-        lang,
-        en: 'I hear you, ${context.seniorName}. Ask me to call anyone, find any button, check your ${context.nextMedicineName}, or just keep talking—I am listening!',
-        hi: 'मैं सुन रहा हूँ ${context.seniorName}। आप किसी को कॉल करने, बटन खोजने, दवाई देखने या बात करने के लिए कह सकते हैं—मैं यहीं सुन रहा हूँ!',
-        ml: 'ഞാൻ കേൾക്കുന്നുണ്ട് ${context.seniorName}. ആരെയെങ്കിലും വിളിക്കാനോ, ഏതെങ്കിലും ബട്ടൺ കണ്ടെത്താനോ, മരുന്ന് അറിയാനോ പറയൂ—ഞാൻ കേട്ടുകൊണ്ടിരിക്കുകയാണ്!',
-        ta: 'நான் கேட்டுக்கொண்டிருக்கிறேன் ${context.seniorName}. யாரையாவது அழைக்க, பட்டனைக் கண்டுபிடிக்க, அல்லது மருந்துகளைக் கேட்கச் சொல்லுங்கள்!',
-      ),
+      spokenReply: _buildOpenConversationReply(transcript, lower, context, lang),
       requiresConfirmation: false,
+      replyLocaleCode: lang,
+    );
+  }
+
+  String _buildOpenConversationReply(
+    String transcript,
+    String lower,
+    VoiceElderContext context,
+    String lang,
+  ) {
+    final name = context.seniorName;
+
+    // Tea / Food / Water / Hunger
+    if (lower.contains('tea') ||
+        lower.contains('coffee') ||
+        lower.contains('water') ||
+        lower.contains('hungry') ||
+        lower.contains('food') ||
+        lower.contains('eat') ||
+        lower.contains('breakfast') ||
+        lower.contains('lunch') ||
+        lower.contains('dinner') ||
+        lower.contains('ചായ') ||
+        lower.contains('കാപ്പി') ||
+        lower.contains('വെള്ളം') ||
+        lower.contains('വിശപ്പ്') ||
+        lower.contains('വിശക്കു') ||
+        lower.contains('ഭക്ഷണം') ||
+        lower.contains('ചോറ്') ||
+        lower.contains('चाय') ||
+        lower.contains('कॉफी') ||
+        lower.contains('पानी') ||
+        lower.contains('भूख') ||
+        lower.contains('खाना') ||
+        lower.contains('டீ') ||
+        lower.contains('காபி') ||
+        lower.contains('தண்ணீர்') ||
+        lower.contains('பசி') ||
+        lower.contains('சாப்பாடு')) {
+      return tr(
+        lang,
+        en: 'Remember to drink a warm glass of water and eat something light on time, $name. Would you like me to order fresh tiffin or groceries from Green Park Kirana?',
+        hi: 'समय पर थोड़ा गरम पानी और हल्का भोजन जरूर लें $name। क्या मैं ग्रीन पार्क किराना से ताज़ा टिफिन या राशन मंगा दूँ?',
+        ml: 'സമയത്തിന് കുറച്ച് വെള്ളം കുടിക്കാനും ലഘുഭക്ഷണം കഴിക്കാനും മറക്കരുത് $name. ഗ്രീൻ പാർക്കിൽ നിന്ന് ഭക്ഷണമോ പലചരക്കോ ഓർഡർ ചെയ്യട്ടെ?',
+        ta: 'நேரத்திற்கு சிறிது தண்ணீரும் எளிய உணவும் எடுத்துக்கொள்ளுங்கள் $name. கிரீன் பார்க்கிலிருந்து டிபன் அல்லது மளிகை ஆர்டர் செய்யட்டுமா?',
+      );
+    }
+
+    // Tired / Pain / Fever / Headache / Sleep
+    if (lower.contains('tired') ||
+        lower.contains('headache') ||
+        lower.contains('fever') ||
+        lower.contains('pain') ||
+        lower.contains('sleep') ||
+        lower.contains('sick') ||
+        lower.contains('unwell') ||
+        lower.contains('ക്ഷീണം') ||
+        lower.contains('തലവേദന') ||
+        lower.contains('പനി') ||
+        lower.contains('വേദന') ||
+        lower.contains('ഉറക്കം') ||
+        lower.contains('വയ്യ') ||
+        lower.contains('थकान') ||
+        lower.contains('सिरदर्द') ||
+        lower.contains('बुखार') ||
+        lower.contains('दर्द') ||
+        lower.contains('नींद') ||
+        lower.contains('तबीयत') ||
+        lower.contains('சோர்வு') ||
+        lower.contains('தலைவலி') ||
+        lower.contains('காய்ச்சல்') ||
+        lower.contains('வலி') ||
+        lower.contains('தூக்கம்') ||
+        lower.contains('உடம்பு')) {
+      return tr(
+        lang,
+        en: 'Please sit back comfortably and drink some water, $name. If you feel unwell or need someone nearby, just say "Call Meera" or "Call Rajesh" and I will dial immediately.',
+        hi: 'कृपया आराम से बैठिए और थोड़ा पानी पीजिए $name। अगर तबीयत ज़्यादा खराब लगे तो बस कहिए "मीरा को कॉल करो" या "राजेश को कॉल करो", मैं तुरंत मिला दूँगा।',
+        ml: '$name, ദയവായി അൽപ്പം വിശ്രമിച്ച് വെള്ളം കുടിക്കൂ. സുഖമില്ലെങ്കിൽ "മീരയെ വിളിക്കൂ" എന്നോ "രാജേഷിനെ വിളിക്കൂ" എന്നോ പറഞ്ഞാൽ ഞാൻ ഉടൻ വിളിക്കാം.',
+        ta: '$name, சற்று ஓய்வெடுத்து தண்ணீர் குடியுங்கள். உதவி தேவைப்பட்டால் "மீராவை அழை" அல்லது "ராஜேஷை அழை" என்று சொல்லுங்கள், உடனே அழைக்கிறேன்.',
+      );
+    }
+
+    // Prayer / Peace / Weather / Walk / Family
+    if (lower.contains('rain') ||
+        lower.contains('weather') ||
+        lower.contains('walk') ||
+        lower.contains('temple') ||
+        lower.contains('god') ||
+        lower.contains('pray') ||
+        lower.contains('family') ||
+        lower.contains('മഴ') ||
+        lower.contains('വെയിൽ') ||
+        lower.contains('നടത്തം') ||
+        lower.contains('പ്രാർത്ഥന') ||
+        lower.contains('അമ്പലം') ||
+        lower.contains('ദൈവം') ||
+        lower.contains('കുടുംബം') ||
+        lower.contains('മക്കൾ') ||
+        lower.contains('मौसम') ||
+        lower.contains('बारिश') ||
+        lower.contains('मंदिर') ||
+        lower.contains('भगवान') ||
+        lower.contains('परिवार') ||
+        lower.contains('बच्चे') ||
+        lower.contains('மழை') ||
+        lower.contains('கோவில்') ||
+        lower.contains('கடவுள்') ||
+        lower.contains('பிரார்த்தனை') ||
+        lower.contains('குடும்பம்')) {
+      return tr(
+        lang,
+        en: 'That sounds peaceful, $name! Taking gentle moments each day keeps the mind bright. Tell me more, or let me know if you want to share a story or call Meera.',
+        hi: 'यह सुनकर बहुत सुकून मिला $name! मन शांत रहे तो हर दिन सुंदर लगता है। बताइए, क्या आप कोई कहानी सुनना चाहेंगे या मीरा से बात करनी है?',
+        ml: 'വളരെ നല്ല കാര്യം $name! മനസ്സിന് സന്തോഷം തരുന്ന ഇത്തരം ചെറിയ നിമിഷങ്ങൾ എന്നും നല്ലതാണ്. കൂടുതലായി പറയൂ, അല്ലെങ്കിൽ മീരയെ വിളിക്കണോ?',
+        ta: 'மிக அமைதியான விஷயம் $name! மனதுக்கு மகிழ்ச்சி தரும் விஷயங்களைப் பேசுவது நல்லது. மேலும் சொல்லுங்கள், அல்லது மீராவுக்கு அழைக்கட்டுமா?',
+      );
+    }
+
+    // Question vs statement acknowledgement
+    final isQuestion = transcript.contains('?') ||
+        lower.contains('what') ||
+        lower.contains('why') ||
+        lower.contains('how') ||
+        lower.contains('when') ||
+        lower.contains('where') ||
+        lower.contains('എന്ത്') ||
+        lower.contains('എങ്ങനെ') ||
+        lower.contains('എപ്പോൾ') ||
+        lower.contains('എവിടെ') ||
+        lower.contains('ആര്') ||
+        lower.contains('क्या') ||
+        lower.contains('कैसे') ||
+        lower.contains('क्यों') ||
+        lower.contains('कब') ||
+        lower.contains('कौन') ||
+        lower.contains('என்ன') ||
+        lower.contains('எப்படி') ||
+        lower.contains('எப்போது') ||
+        lower.contains('யார்');
+    if (isQuestion) {
+      return tr(
+        lang,
+        en: 'Good question, $name! You asked "$transcript". While I am running offline without a free AI key right now, I can answer medicine questions, tell the time, find buttons, call any person, or add a free Gemini/Groq key in Family view for full Q&A!',
+        hi: 'अच्छा सवाल है $name! आपने पूछा "$transcript"। मैं अभी ऑफ़लाइन मोड में हूँ—मैं दवाई, समय, बटन खोजने और कॉल करने में तुरंत मदद कर सकता हूँ, और फैमिली व्यू में मुफ्त AI कुंजी जोड़ने पर हर सवाल का जवाब दूँगा।',
+        ml: 'നല്ല ചോദ്യം $name! നിങ്ങൾ "$transcript" എന്ന് ചോദിച്ചു. ഇപ്പോൾ ഓഫ്‌ലൈൻ മോഡിലാണ്—മരുന്നുകൾ, സമയം, ബട്ടണുകൾ കണ്ടെത്തൽ, ഫോൺ വിളികൾ എന്നിവ ഉടൻ ചെയ്യാം; കൂടുതൽ ചോദ്യങ്ങൾക്ക് Family പേജിൽ സൗജന്യ AI കീ ചേർക്കാം.',
+        ta: 'நல்ல கேள்வி $name! "$transcript" என்று கேட்டீர்கள். இப்போது ஆஃப்லைன் பயன்முறையில் மருந்து, நேரம், பட்டன் தேடல், அழைப்புகள் அனைத்தும் செய்யலாம்; முழு கேள்வி-பதிலுக்கு Family பக்கத்தில் இலவச AI key சேர்க்கலாம்.',
+      );
+    }
+
+    return tr(
+      lang,
+      en: 'I heard you clearly, $name: "$transcript". I am listening right here with you—tell me more, or say Call someone, Find a button, or Check medicines anytime!',
+      hi: 'मैंने आपकी बात ध्यान से सुनी $name: "$transcript"। मैं आपके साथ यहीं हूँ—और बताइए, या किसी को कॉल करने, बटन खोजने या दवाई के लिए बोलिए!',
+      ml: '$name, നിങ്ങൾ പറഞ്ഞത് ഞാൻ കേട്ടു: "$transcript". ഞാൻ കൂടെത്തന്നെയുണ്ട്—തുടർന്ന് സംസാരിക്കൂ, അല്ലെങ്കിൽ ആരെയെങ്കിലും വിളിക്കാനോ ബട്ടൺ കാണിക്കാനോ പറയൂ!',
+      ta: '$name, நீங்கள் சொன்னதைக் கேட்டேன்: "$transcript". நான் உங்களுடன் இருக்கிறேன்—மேலும் பேசுங்கள், அல்லது யாரையாவது அழைக்கவோ பட்டனைக் காட்டவோ சொல்லுங்கள்!',
     );
   }
 
