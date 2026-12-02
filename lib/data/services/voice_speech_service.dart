@@ -3,12 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
-/// Platform-safe wrapper around flutter_tts & speech_to_text.
+/// Platform-safe hands-free Speech-to-Text & Text-to-Speech engine.
 ///
-/// Handles Web vs Mobile speech-rate differences, selects natural/neural voices
-/// when available, normalizes symbols/acronyms (₹, UPI, SMS, ✓), supports
-/// hands-free continuous dictation with silence pause detection, and safely
-/// falls back in headless tests.
+/// Built to handle Android/iOS audio-focus handoffs cleanly between speaking
+/// and continuous listening, separates permission denial from transient STT
+/// silence timeouts, and safely disables plugins in headless tests.
 class VoiceSpeechService extends ChangeNotifier {
   VoiceSpeechService({bool enablePlatformPlugins = true})
       : _enablePlatformPlugins = enablePlatformPlugins {
@@ -25,21 +24,28 @@ class VoiceSpeechService extends ChangeNotifier {
   bool _isListening = false;
   bool _slowClearSpeech = true;
   bool _sttInitialized = false;
+  bool _permissionDenied = false;
   String _lastSpokenText = '';
   String _liveTranscript = '';
+  String _lastSttError = '';
   String _activeVoiceName = 'Auto (Best Available)';
   List<Map<String, String>> _cachedVoices = <Map<String, String>>[];
   Map<String, String>? _preferredVoice;
+
   Completer<void>? _speakCompleter;
   VoidCallback? _onSessionEnded;
+  ValueChanged<String>? _activeOnFinalResult;
   bool _currentSessionSubmitted = false;
+  int _listenGeneration = 0;
 
   bool get platformEnabled => _enablePlatformPlugins;
   bool get isSpeaking => _isSpeaking;
   bool get isListening => _isListening;
   bool get slowClearSpeech => _slowClearSpeech;
+  bool get permissionDenied => _permissionDenied;
   String get lastSpokenText => _lastSpokenText;
   String get liveTranscript => _liveTranscript;
+  String get lastSttError => _lastSttError;
   String get activeVoiceName => _activeVoiceName;
   List<Map<String, String>> get cachedVoices => List.unmodifiable(_cachedVoices);
 
@@ -178,8 +184,8 @@ class VoiceSpeechService extends ChangeNotifier {
     }
   }
 
-  /// Speaks [text] and resolves once speech finishes (or safely times out) so
-  /// hands-free microphones never pick up Voice Mitr's own voice.
+  /// Speaks [text] and resolves once speech finishes so hands-free microphones
+  /// never hear the assistant's own voice.
   Future<void> speakAndWait(String text, {String localeCode = 'en'}) async {
     final cleaned = cleanTextForSpeech(text);
     if (cleaned.isEmpty) return;
@@ -194,10 +200,16 @@ class VoiceSpeechService extends ChangeNotifier {
       return;
     }
 
+    // Ensure STT completely releases Android audio focus before TTS speaks.
+    if (_isListening || _stt.isListening) {
+      await stopListening();
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+    }
+
     final ttsLocale = _ttsLocale(localeCode);
     final speechRate = kIsWeb
         ? (_slowClearSpeech ? 0.94 : 1.02)
-        : (_slowClearSpeech ? 0.47 : 0.53);
+        : (_slowClearSpeech ? 0.48 : 0.54);
 
     _completeSpeakWaiter();
     final waiter = Completer<void>();
@@ -211,8 +223,8 @@ class VoiceSpeechService extends ChangeNotifier {
       await _tts.setPitch(1.03);
       await _tts.setVolume(1.0);
       await _tts.speak(cleaned);
-      // Wait for completion handler or safety timeout based on word count.
-      final maxWaitSeconds = (cleaned.split(' ').length * 0.65).ceil().clamp(3, 18);
+      final maxWaitSeconds =
+          (cleaned.split(' ').length * 0.65).ceil().clamp(3, 20);
       await waiter.future.timeout(
         Duration(seconds: maxWaitSeconds),
         onTimeout: () {},
@@ -240,8 +252,22 @@ class VoiceSpeechService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Starts hands-free streaming listening with automatic silence detection.
-  /// No separate "Record" or "Stop" button tap is required to submit speech.
+  void _finishListeningSession(int gen) {
+    if (gen != _listenGeneration || !_isListening) return;
+    _isListening = false;
+    final pendingWords = _liveTranscript.trim();
+    notifyListeners();
+    if (!_currentSessionSubmitted) {
+      if (pendingWords.isNotEmpty) {
+        _currentSessionSubmitted = true;
+        _activeOnFinalResult?.call(pendingWords);
+      } else {
+        _onSessionEnded?.call();
+      }
+    }
+  }
+
+  /// Starts hands-free continuous dictation with silence detection.
   Future<bool> startHandsFreeListening({
     required ValueChanged<String> onPartialResult,
     required ValueChanged<String> onFinalResult,
@@ -252,8 +278,12 @@ class VoiceSpeechService extends ChangeNotifier {
       return false;
     }
 
+    _listenGeneration += 1;
+    final currentGen = _listenGeneration;
     _onSessionEnded = onSessionEnded;
+    _activeOnFinalResult = onFinalResult;
     _currentSessionSubmitted = false;
+    _lastSttError = '';
 
     try {
       await stopSpeaking();
@@ -261,23 +291,16 @@ class VoiceSpeechService extends ChangeNotifier {
         _sttInitialized = await _stt.initialize(
           onStatus: (status) {
             if (status == 'done' || status == 'notListening') {
-              if (_isListening) {
-                _isListening = false;
-                notifyListeners();
-                if (!_currentSessionSubmitted) {
-                  _onSessionEnded?.call();
-                }
-              }
+              _finishListeningSession(_listenGeneration);
             }
           },
-          onError: (_) {
-            if (_isListening) {
-              _isListening = false;
-              notifyListeners();
-              if (!_currentSessionSubmitted) {
-                _onSessionEnded?.call();
-              }
+          onError: (error) {
+            final msg = error.errorMsg.toLowerCase();
+            _lastSttError = error.errorMsg;
+            if (msg.contains('permission')) {
+              _permissionDenied = true;
             }
+            _finishListeningSession(_listenGeneration);
           },
         );
       }
@@ -285,6 +308,7 @@ class VoiceSpeechService extends ChangeNotifier {
         return false;
       }
 
+      _permissionDenied = false;
       _liveTranscript = '';
       _isListening = true;
       notifyListeners();
@@ -295,10 +319,11 @@ class VoiceSpeechService extends ChangeNotifier {
           partialResults: true,
           listenMode: ListenMode.dictation,
           cancelOnError: false,
-          listenFor: const Duration(seconds: 30),
-          pauseFor: const Duration(milliseconds: 1400),
+          listenFor: const Duration(seconds: 45),
+          pauseFor: const Duration(milliseconds: 1800),
         ),
         onResult: (result) {
+          if (currentGen != _listenGeneration) return;
           final words = result.recognizedWords.trim();
           _liveTranscript = words;
           notifyListeners();
@@ -316,7 +341,8 @@ class VoiceSpeechService extends ChangeNotifier {
         },
       );
       return true;
-    } catch (_) {
+    } catch (e) {
+      _lastSttError = e.toString();
       _isListening = false;
       notifyListeners();
       return false;
@@ -335,14 +361,20 @@ class VoiceSpeechService extends ChangeNotifier {
   }
 
   Future<void> stopListening() async {
+    _listenGeneration += 1;
     _onSessionEnded = null;
+    _activeOnFinalResult = null;
     _isListening = false;
     _liveTranscript = '';
     notifyListeners();
     if (!_enablePlatformPlugins) return;
     try {
-      await _stt.stop();
-    } catch (_) {}
+      await _stt.cancel();
+    } catch (_) {
+      try {
+        await _stt.stop();
+      } catch (_) {}
+    }
   }
 
   String _ttsLocale(String code) {

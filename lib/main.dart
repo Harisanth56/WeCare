@@ -77,7 +77,10 @@ class _WeCareAppState extends State<WeCareApp> {
     _ownsRepository = widget.repository == null;
     _repository = widget.repository ?? EcosystemRepository();
     _intentService = widget.intentService ??
-        VoiceIntentService(apiKey: _repository.geminiApiKey);
+        VoiceIntentService(
+          apiKey: _repository.geminiApiKey,
+          provider: _repository.aiProvider,
+        );
     _speechService = widget.speechService ?? VoiceSpeechService();
     _launchService = widget.launchService ?? const ExternalLaunchService();
     _jozzController = JozzAssistantController(
@@ -85,6 +88,7 @@ class _WeCareAppState extends State<WeCareApp> {
       intentService: _intentService,
       speechService: _speechService,
       launchService: _launchService,
+      requireWakeWord: false,
     );
     _repository.addListener(_syncGeminiKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -95,6 +99,9 @@ class _WeCareAppState extends State<WeCareApp> {
   void _syncGeminiKey() {
     if (_intentService.apiKey != _repository.geminiApiKey) {
       _intentService.setApiKey(_repository.geminiApiKey);
+    }
+    if (_intentService.provider != _repository.aiProvider) {
+      _intentService.setProvider(_repository.aiProvider);
     }
   }
 
@@ -304,14 +311,13 @@ class WeCareShell extends StatelessWidget {
             if (isSenior)
               PersistentVoiceMitrBar(
                 jozzController: jozzController,
-                onOpenVoiceMitr: () => showVoiceMitrSheet(
-                  context: context,
-                  repository: repository,
-                  intentService: intentService,
-                  speechService: speechService,
-                  launchService: launchService,
-                  jozzController: jozzController,
-                ),
+                onOpenVoiceMitr: () {
+                  if (jozzController.isPaused) {
+                    jozzController.wakeWithGreeting();
+                  } else {
+                    jozzController.interruptAndListen();
+                  }
+                },
               ),
           ],
         ),
@@ -329,13 +335,10 @@ class WeCareShell extends StatelessWidget {
                     repository: repository,
                     speechService: speechService,
                     launchService: launchService,
-                    onOpenVoiceMitr: () => showVoiceMitrSheet(
-                      context: context,
-                      repository: repository,
-                      intentService: intentService,
-                      speechService: speechService,
-                      launchService: launchService,
-                      jozzController: jozzController,
+                    onOpenVoiceMitr: () => jozzController.wakeWithGreeting(),
+                    onRunVoicePhrase: (phrase) => jozzController.handleSpokenInput(
+                      phrase,
+                      bypassWakeCheck: true,
                     ),
                   )
                 : SeniorIntermediateScreen(
@@ -454,15 +457,20 @@ class _CleanConsumerHeader extends StatelessWidget {
                   ],
                 ),
               ),
-              IconButton(
-                onPressed: () => showQrHandshakeAndProfileSheet(
-                  context: context,
-                  repository: repository,
+              HighlightedControlWrapper(
+                controlId: 'account_profile_button',
+                activeHighlightId: repository.highlightedControlId,
+                radius: 28,
+                child: IconButton(
+                  onPressed: () => showQrHandshakeAndProfileSheet(
+                    context: context,
+                    repository: repository,
+                  ),
+                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                  padding: const EdgeInsets.all(8),
+                  tooltip: 'Account & Profiles',
+                  icon: const Icon(Icons.account_circle_rounded, size: 28),
                 ),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                padding: const EdgeInsets.all(8),
-                tooltip: 'Account & Profiles',
-                icon: const Icon(Icons.account_circle_rounded, size: 28),
               ),
               IconButton(
                 onPressed: repository.signOutToWelcome,
@@ -480,39 +488,49 @@ class _CleanConsumerHeader extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (isSenior)
-                Semantics(
-                  button: true,
-                  excludeSemantics: true,
-                  label:
-                      'Screen view: $viewLabel. Double tap to change view mode.',
-                  child: OutlinedButton.icon(
-                    onPressed: () => showSafeModePickerSheet(
-                      context: context,
-                      repository: repository,
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
+                HighlightedControlWrapper(
+                  controlId: 'view_mode_button',
+                  activeHighlightId: repository.highlightedControlId,
+                  radius: 18,
+                  child: Semantics(
+                    button: true,
+                    excludeSemantics: true,
+                    label:
+                        'Screen view: $viewLabel. Double tap to change view mode.',
+                    child: OutlinedButton.icon(
+                      onPressed: () => showSafeModePickerSheet(
+                        context: context,
+                        repository: repository,
                       ),
-                      textStyle: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
+                      icon: Icon(
+                        repository.isModeLocked
+                            ? Icons.lock_rounded
+                            : Icons.tune_rounded,
+                        size: 18,
+                      ),
+                      label: Text('View: $viewLabel'),
                     ),
-                    icon: Icon(
-                      repository.isModeLocked
-                          ? Icons.lock_rounded
-                          : Icons.tune_rounded,
-                      size: 18,
-                    ),
-                    label: Text('View: $viewLabel'),
                   ),
                 ),
-              LanguageSwitchPill(
-                currentLocale: repository.localeCode,
-                onSelected: repository.setLocaleCode,
+              HighlightedControlWrapper(
+                controlId: 'language_switch_pill',
+                activeHighlightId: repository.highlightedControlId,
+                radius: 18,
+                child: LanguageSwitchPill(
+                  currentLocale: repository.localeCode,
+                  onSelected: repository.setLocaleCode,
+                ),
               ),
             ],
           ),

@@ -14,12 +14,14 @@ class SeniorSimpleScreen extends StatelessWidget {
     required this.speechService,
     required this.launchService,
     required this.onOpenVoiceMitr,
+    this.onRunVoicePhrase,
   });
 
   final EcosystemRepository repository;
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
   final VoidCallback onOpenVoiceMitr;
+  final ValueChanged<String>? onRunVoicePhrase;
 
   @override
   Widget build(BuildContext context) {
@@ -32,15 +34,55 @@ class SeniorSimpleScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (repository.highlightedControlId != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: WeCareColors.indigoSoftBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: WeCareColors.calmIndigo, width: 2),
+              ),
+              child: Row(
+                children: [
+                  const ExcludeSemantics(
+                    child: Icon(
+                      Icons.my_location_rounded,
+                      color: WeCareColors.calmIndigo,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Jozz highlighted: ${repository.highlightedControlLabel ?? "Button"}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: WeCareColors.calmIndigo,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: repository.clearHighlightedControl,
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+            ),
+
           // 1. GIANT SOS BANNER (Crimson strictly reserved for SOS, >=7:1 AAA)
-          Semantics(
-            button: true,
-            excludeSemantics: true,
-            label: '${l10n.sosBannerTitle}. ${l10n.sosBannerSubtitle}',
-            child: InkWell(
-              onTap: repository.triggerSosCountdown,
-              focusColor: Colors.white.withValues(alpha: 0.22),
-              borderRadius: BorderRadius.circular(24),
+          HighlightedControlWrapper(
+            controlId: 'sos_button',
+            activeHighlightId: repository.highlightedControlId,
+            radius: 26,
+            child: Semantics(
+              button: true,
+              excludeSemantics: true,
+              label: '${l10n.sosBannerTitle}. ${l10n.sosBannerSubtitle}',
+              child: InkWell(
+                onTap: repository.triggerSosCountdown,
+                focusColor: Colors.white.withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(24),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 92),
                 padding: const EdgeInsets.all(18),
@@ -102,6 +144,7 @@ class SeniorSimpleScreen extends StatelessWidget {
                 ),
               ),
             ),
+            ),
           ),
           const SizedBox(height: 14),
 
@@ -139,12 +182,12 @@ class SeniorSimpleScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Talk to Jozz (${l10n.tapToSpeak})',
+                                l10n.tapToSpeak,
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                               const SizedBox(height: 2),
                               const Text(
-                                'Just say "Hey Jozz" — calls contacts, checks medicines & controls the app hands-free',
+                                'Just speak naturally — calls contacts, checks medicines & acts hands-free right here',
                                 style: TextStyle(
                                   fontSize: 16,
                                   color: WeCareColors.inkMuted,
@@ -163,16 +206,22 @@ class SeniorSimpleScreen extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     _QuickVoicePill(
-                      label: '"Hey Jozz, call Meera"',
-                      onTap: onOpenVoiceMitr,
+                      label: '"Call daughter Meera"',
+                      onTap: () => onRunVoicePhrase != null
+                          ? onRunVoicePhrase!('Call my daughter Meera')
+                          : onOpenVoiceMitr(),
                     ),
                     _QuickVoicePill(
                       label: '"Medicine schedule"',
-                      onTap: onOpenVoiceMitr,
+                      onTap: () => onRunVoicePhrase != null
+                          ? onRunVoicePhrase!('What is my medicine schedule?')
+                          : onOpenVoiceMitr(),
                     ),
                     _QuickVoicePill(
                       label: '"My tap is leaking"',
-                      onTap: onOpenVoiceMitr,
+                      onTap: () => onRunVoicePhrase != null
+                          ? onRunVoicePhrase!('My kitchen tap is leaking, send a plumber')
+                          : onOpenVoiceMitr(),
                     ),
                   ],
                 ),
@@ -224,43 +273,53 @@ class SeniorSimpleScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                ElevatedButton.icon(
-                  onPressed:
-                      allMedsDone ? null : repository.markNextMedicineTaken,
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 68),
-                    backgroundColor: WeCareColors.deepSageAccessible,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: WeCareColors.sageSoftBg,
-                    disabledForegroundColor: WeCareColors.deepSageAccessible,
-                  ),
-                  icon: const Icon(Icons.medication_rounded, size: 28),
-                  label: Text(
-                    allMedsDone
-                        ? l10n.medsDueCount(0)
-                        : '${l10n.medTakeButton} • ${nextMed.slotLabel}',
-                    textAlign: TextAlign.center,
+                HighlightedControlWrapper(
+                  controlId: 'take_medicine_button',
+                  activeHighlightId: repository.highlightedControlId,
+                  radius: 20,
+                  child: ElevatedButton.icon(
+                    onPressed:
+                        allMedsDone ? null : repository.markNextMedicineTaken,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 68),
+                      backgroundColor: WeCareColors.deepSageAccessible,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: WeCareColors.sageSoftBg,
+                      disabledForegroundColor: WeCareColors.deepSageAccessible,
+                    ),
+                    icon: const Icon(Icons.medication_rounded, size: 28),
+                    label: Text(
+                      allMedsDone
+                          ? l10n.medsDueCount(0)
+                          : '${l10n.medTakeButton} • ${nextMed.slotLabel}',
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () => launchService.callPhone(
-                    repository.medicalCard.emergencyContactPhone,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 62),
-                    side: const BorderSide(
-                      color: WeCareColors.calmIndigo,
-                      width: 1.75,
+                HighlightedControlWrapper(
+                  controlId: 'call_meera_button',
+                  activeHighlightId: repository.highlightedControlId,
+                  radius: 20,
+                  child: OutlinedButton.icon(
+                    onPressed: () => launchService.callPhone(
+                      repository.medicalCard.emergencyContactPhone,
                     ),
-                    foregroundColor: WeCareColors.calmIndigo,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 62),
+                      side: const BorderSide(
+                        color: WeCareColors.calmIndigo,
+                        width: 1.75,
+                      ),
+                      foregroundColor: WeCareColors.calmIndigo,
+                    ),
+                    icon: const CalmAvatarBadge(
+                      initials: 'M',
+                      backgroundColor: WeCareColors.calmIndigo,
+                      radius: 15,
+                    ),
+                    label: const Text('Call Daughter Meera'),
                   ),
-                  icon: const CalmAvatarBadge(
-                    initials: 'M',
-                    backgroundColor: WeCareColors.calmIndigo,
-                    radius: 15,
-                  ),
-                  label: const Text('Call Daughter Meera'),
                 ),
               ],
             ),
@@ -276,32 +335,37 @@ class SeniorSimpleScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ElevatedButton.icon(
-                  onPressed: repository.logWellnessGood,
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 66),
-                    backgroundColor: repository.checkedInToday
-                        ? WeCareColors.deepSageAccessible
-                        : WeCareColors.cardWhite,
-                    foregroundColor: repository.checkedInToday
-                        ? Colors.white
-                        : WeCareColors.deepSageAccessible,
-                    side: const BorderSide(
-                      color: WeCareColors.deepSageAccessible,
-                      width: 2,
+                HighlightedControlWrapper(
+                  controlId: 'check_in_button',
+                  activeHighlightId: repository.highlightedControlId,
+                  radius: 20,
+                  child: ElevatedButton.icon(
+                    onPressed: repository.logWellnessGood,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 66),
+                      backgroundColor: repository.checkedInToday
+                          ? WeCareColors.deepSageAccessible
+                          : WeCareColors.cardWhite,
+                      foregroundColor: repository.checkedInToday
+                          ? Colors.white
+                          : WeCareColors.deepSageAccessible,
+                      side: const BorderSide(
+                        color: WeCareColors.deepSageAccessible,
+                        width: 2,
+                      ),
                     ),
-                  ),
-                  icon: Icon(
-                    repository.checkedInToday
-                        ? Icons.check_circle_rounded
-                        : Icons.wb_sunny_rounded,
-                    size: 28,
-                  ),
-                  label: Text(
-                    repository.checkedInToday
-                        ? l10n.imGoodDone
-                        : l10n.imGoodButton,
-                    textAlign: TextAlign.center,
+                    icon: Icon(
+                      repository.checkedInToday
+                          ? Icons.check_circle_rounded
+                          : Icons.wb_sunny_rounded,
+                      size: 28,
+                    ),
+                    label: Text(
+                      repository.checkedInToday
+                          ? l10n.imGoodDone
+                          : l10n.imGoodButton,
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -311,19 +375,29 @@ class SeniorSimpleScreen extends StatelessWidget {
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ReadAloudButton(
-                      textToRead:
-                          'Good morning ${repository.medicalCard.seniorName}. ${l10n.medsDueCount(repository.dueMedicinesCount)}. Tap the red SOS button if you need urgent help.',
-                      speechService: speechService,
-                      localeCode: repository.localeCode,
+                    HighlightedControlWrapper(
+                      controlId: 'read_aloud_button',
+                      activeHighlightId: repository.highlightedControlId,
+                      radius: 18,
+                      child: ReadAloudButton(
+                        textToRead:
+                            'Good morning ${repository.medicalCard.seniorName}. ${l10n.medsDueCount(repository.dueMedicinesCount)}. Tap the red SOS button if you need urgent help.',
+                        speechService: speechService,
+                        localeCode: repository.localeCode,
+                      ),
                     ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      child: FilterChip(
-                        selected: repository.extraLargeText,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                        onSelected: repository.setExtraLargeText,
-                        label: const Text('Extra-Large Text'),
+                    HighlightedControlWrapper(
+                      controlId: 'extra_large_text_chip',
+                      activeHighlightId: repository.highlightedControlId,
+                      radius: 14,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
+                        child: FilterChip(
+                          selected: repository.extraLargeText,
+                          materialTapTargetSize: MaterialTapTargetSize.padded,
+                          onSelected: repository.setExtraLargeText,
+                          label: const Text('Extra-Large Text'),
+                        ),
                       ),
                     ),
                   ],

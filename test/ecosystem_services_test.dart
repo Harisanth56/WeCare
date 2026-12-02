@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/data/services/jozz_assistant_controller.dart';
@@ -378,6 +381,129 @@ void main() {
       // Sleep back to standby
       await jozz.handleSpokenInput('Bye Jozz');
       expect(jozz.isAwake, isFalse);
+    });
+
+    test('responds in selected local language, highlights specific buttons, and stays awake continuously when sheet is open',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final repo = EcosystemRepository(startAuthenticated: true);
+      addTearDown(repo.dispose);
+      final fakeLauncher = _FakeExternalLaunchService();
+      final jozz = JozzAssistantController(
+        repository: repo,
+        intentService: VoiceIntentService(apiKey: ''),
+        speechService: VoiceSpeechService(enablePlatformPlugins: false),
+        launchService: fakeLauncher,
+      );
+      addTearDown(jozz.dispose);
+
+      // Switch selected language to Malayalam ('ml')
+      await repo.setLocaleCode('ml');
+      jozz.setSheetOpen(true);
+      await jozz.wakeWithGreeting();
+      expect(jozz.isAwake, isTrue);
+      expect(jozz.messages.last.text, contains('ജോസ്'));
+
+      // Ask to find a specific button in Malayalam
+      await jozz.handleSpokenInput('SOS ബട്ടൺ എവിടെയാണ്?');
+      expect(repo.highlightedControlId, 'sos_button');
+      expect(jozz.messages.last.text, contains('NEED HELP NOW'));
+
+      // Ask to call a neighbour in Malayalam
+      await jozz.handleSpokenInput('രാജേഷിനെ വിളിക്കൂ');
+      expect(fakeLauncher.calledNumbers, contains('+91 98450 78219'));
+      expect(jozz.messages.last.text, contains('വിളിക്കുന്നു'));
+
+      // Verify Switch to Hindi responds in Hindi
+      await repo.setLocaleCode('hi');
+      await jozz.handleSpokenInput('मीरा को कॉल करो');
+      expect(fakeLauncher.calledNumbers, contains('+91 98450 11223'));
+      expect(jozz.messages.last.text, contains('मीरा'));
+    });
+
+    test('works directly without wake word when requireWakeWord is false and supports Gemini/HF JSON',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final repo = EcosystemRepository(startAuthenticated: true);
+      addTearDown(repo.dispose);
+      final fakeLauncher = _FakeExternalLaunchService();
+
+      final mockClient = MockClient((request) async {
+        expect(request.url.host, contains('generativelanguage.googleapis.com'));
+        return http.Response(
+          jsonEncode({
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'text': jsonEncode({
+                        'action': 'markMorningMedicineTaken',
+                        'locale': null,
+                        'mode': null,
+                        'targetName': null,
+                        'payloadText': null,
+                        'targetBool': null,
+                        'reply':
+                            'Well done Narayanan! I marked your morning tablet taken right away.',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final controller = JozzAssistantController(
+        repository: repo,
+        intentService: VoiceIntentService(
+          httpClient: mockClient,
+          apiKey: 'test-gemini-key',
+          provider: VoiceAiProvider.gemini,
+        ),
+        speechService: VoiceSpeechService(enablePlatformPlugins: false),
+        launchService: fakeLauncher,
+        requireWakeWord: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.handleSpokenInput('I took my morning tablet');
+      expect(repo.medicines.first.taken, isTrue);
+      expect(controller.messages.last.usedGemini, isTrue);
+      expect(controller.messages.last.text, contains('Well done Narayanan'));
+    });
+
+    test('parses Hugging Face OpenAI-compatible JSON responses cleanly',
+        () async {
+      final mockClient = MockClient((request) async {
+        expect(request.url.host, 'router.huggingface.co');
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content':
+                      '```json\n{"action":"openServices","locale":null,"mode":null,"targetName":null,"payloadText":null,"targetBool":null,"reply":"Opening your verified local services now."}\n```',
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final hfService = VoiceIntentService(
+        httpClient: mockClient,
+        apiKey: 'hf_test_token',
+        provider: VoiceAiProvider.huggingFace,
+      );
+      final plan = await hfService.resolveIntent('I need groceries');
+      expect(plan.usedGemini, isTrue);
+      expect(plan.actionType, VoiceActionType.openServices);
+      expect(plan.spokenReply, contains('verified local services'));
     });
   });
 }

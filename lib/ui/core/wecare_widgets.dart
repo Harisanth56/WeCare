@@ -583,8 +583,10 @@ class _ModeChoiceCard extends StatelessWidget {
   }
 }
 
-/// Persistent floating Jozz hands-free bar pinned across Senior screens.
-class PersistentVoiceMitrBar extends StatelessWidget {
+/// Persistent inline hands-free Voice Companion dock across Senior screens.
+/// Displays live partial captions, warm spoken replies, and 1-tap/verbal
+/// confirmation right in place—without opening any separate page or modal.
+class PersistentVoiceMitrBar extends StatefulWidget {
   const PersistentVoiceMitrBar({
     super.key,
     required this.onOpenVoiceMitr,
@@ -595,9 +597,17 @@ class PersistentVoiceMitrBar extends StatelessWidget {
   final JozzAssistantController? jozzController;
 
   @override
+  State<PersistentVoiceMitrBar> createState() =>
+      _PersistentVoiceMitrBarState();
+}
+
+class _PersistentVoiceMitrBarState extends State<PersistentVoiceMitrBar> {
+  String _dismissedCaptionText = '';
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final controller = jozzController;
+    final controller = widget.jozzController;
 
     if (controller == null) {
       return _buildBar(
@@ -617,33 +627,78 @@ class PersistentVoiceMitrBar extends StatelessWidget {
         final isAwake = controller.isAwake;
         final isPaused = controller.isPaused;
         final isSpeaking = speech.isSpeaking;
+        final isListening = speech.isListening;
         final isBusy = controller.isBusy;
         final partial = controller.partialTranscript;
+        final pendingPlan = controller.pendingPlan;
+        final hasConversation = controller.messages.length > 1;
+        final latestReply = hasConversation ? controller.latestReply?.text : null;
 
+        final lang = controller.repository.localeCode;
         String label;
         if (isPaused) {
-          label = 'Jozz Paused • Tap Mic to Resume';
+          label = VoiceIntentService.tr(
+            lang,
+            en: 'Voice Paused • Tap to Speak Hands-Free',
+            hi: 'आवाज़ रुकी है • बोलने के लिए दबाएँ',
+            ml: 'വോയ്‌സ് നിർത്തി • സംസാരിക്കാൻ തൊടൂ',
+            ta: 'குரல் நிறுத்தப்பட்டது • பேச தட்டவும்',
+          );
         } else if (isBusy) {
-          label = 'Jozz is thinking...';
+          label = VoiceIntentService.tr(
+            lang,
+            en: 'Thinking...',
+            hi: 'सोच रहा हूँ...',
+            ml: 'ആലോചിക്കുന്നു...',
+            ta: 'யோசிக்கிறேன்...',
+          );
         } else if (isSpeaking) {
-          label = 'Jozz is speaking... (Tap to view)';
-        } else if (isAwake && partial.isNotEmpty) {
-          label = 'Jozz: "$partial"';
-        } else if (isAwake) {
-          label = 'Jozz is listening... speak naturally';
+          label = VoiceIntentService.tr(
+            lang,
+            en: 'Speaking... (Tap to interrupt & speak)',
+            hi: 'बोल रहा हूँ... (बीच में बोलने के लिए दबाएँ)',
+            ml: 'സംസാരിക്കുന്നു... (ഇടപെടാൻ തൊടൂ)',
+            ta: 'பேசுகிறேன்... (இடைமறிக்க தட்டவும்)',
+          );
         } else if (partial.isNotEmpty) {
           label = 'Hearing: "$partial"';
+        } else if (isListening || isAwake) {
+          label = VoiceIntentService.tr(
+            lang,
+            en: 'Listening hands-free... speak naturally',
+            hi: 'मैं सुन रहा हूँ... आराम से बोलिए',
+            ml: 'ഞാൻ കേൾക്കുന്നു... സ്വാഭാവികമായി സംസാരിക്കൂ',
+            ta: 'நான் கேட்கிறேன்... இயல்பாகப் பேசுங்கள்',
+          );
         } else {
-          label = 'Say "Hey Jozz" • Hands-Free Active';
+          label = l10n.tapToSpeak;
         }
+
+        final showCaption = pendingPlan != null ||
+            partial.isNotEmpty ||
+            isSpeaking ||
+            (latestReply != null &&
+                latestReply.isNotEmpty &&
+                latestReply != _dismissedCaptionText);
 
         return _buildBar(
           context: context,
           label: label,
-          isAwake: isAwake,
+          isAwake: isAwake || isListening,
           isPaused: isPaused,
           isSpeaking: isSpeaking,
           onTogglePause: controller.togglePaused,
+          captionText: showCaption
+              ? (partial.isNotEmpty
+                  ? 'You: "$partial"'
+                  : (latestReply ?? ''))
+              : null,
+          pendingPlan: pendingPlan,
+          onConfirmPending: controller.confirmPendingFromUi,
+          onCancelPending: controller.cancelPendingFromUi,
+          onDismissCaption: latestReply == null
+              ? null
+              : () => setState(() => _dismissedCaptionText = latestReply),
         );
       },
     );
@@ -656,6 +711,11 @@ class PersistentVoiceMitrBar extends StatelessWidget {
     required bool isPaused,
     required bool isSpeaking,
     required VoidCallback? onTogglePause,
+    String? captionText,
+    VoiceIntentPlan? pendingPlan,
+    VoidCallback? onConfirmPending,
+    VoidCallback? onCancelPending,
+    VoidCallback? onDismissCaption,
   }) {
     final bgColor = isPaused
         ? WeCareColors.calmIndigo
@@ -673,70 +733,182 @@ class PersistentVoiceMitrBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: ElevatedButton.icon(
-                onPressed: onOpenVoiceMitr,
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 56),
-                  backgroundColor: bgColor,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
+            if ((captionText != null && captionText.isNotEmpty) ||
+                pendingPlan != null) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                decoration: BoxDecoration(
+                  color: WeCareColors.warmIvory,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: WeCareColors.warmBorder, width: 1.5),
                 ),
-                icon: Icon(
-                  isSpeaking
-                      ? Icons.volume_up_rounded
-                      : isAwake
-                          ? Icons.graphic_eq_rounded
-                          : Icons.mic_rounded,
-                  size: 26,
-                ),
-                label: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-            if (onTogglePause != null) ...[
-              const SizedBox(width: 8),
-              Semantics(
-                button: true,
-                label: isPaused
-                    ? 'Resume Jozz hands-free listening'
-                    : 'Pause Jozz hands-free listening',
-                excludeSemantics: true,
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: OutlinedButton(
-                    onPressed: onTogglePause,
-                    style: OutlinedButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      side: BorderSide(color: bgColor, width: 1.75),
-                      foregroundColor: bgColor,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            captionText ?? '',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              height: 1.35,
+                              fontWeight: FontWeight.w600,
+                              color: WeCareColors.charcoalInk,
+                            ),
+                          ),
+                        ),
+                        if (onDismissCaption != null && pendingPlan == null)
+                          IconButton(
+                            onPressed: onDismissCaption,
+                            tooltip: 'Hide reply',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 36,
+                              minHeight: 36,
+                            ),
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: 20,
+                              color: WeCareColors.inkMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (pendingPlan != null) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: onConfirmPending,
+                            icon: const Icon(Icons.check_rounded, size: 20),
+                            label: Text(
+                              pendingPlan.confirmLabel ?? 'Yes, Confirm',
+                            ),
+                          ),
+                          OutlinedButton(
+                            onPressed: onCancelPending,
+                            child: const Text('Cancel'),
+                          ),
+                        ],
                       ),
-                    ),
-                    child: Icon(
-                      isPaused ? Icons.mic_off_rounded : Icons.hearing_rounded,
-                      size: 26,
-                    ),
-                  ),
+                    ],
+                  ],
                 ),
               ),
             ],
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: widget.onOpenVoiceMitr,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 56),
+                      backgroundColor: bgColor,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    icon: Icon(
+                      isSpeaking
+                          ? Icons.volume_up_rounded
+                          : isAwake
+                              ? Icons.graphic_eq_rounded
+                              : Icons.mic_rounded,
+                      size: 26,
+                    ),
+                    label: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                if (onTogglePause != null) ...[
+                  const SizedBox(width: 8),
+                  Semantics(
+                    button: true,
+                    label: isPaused
+                        ? 'Resume hands-free listening'
+                        : 'Pause hands-free listening',
+                    excludeSemantics: true,
+                    child: SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: OutlinedButton(
+                        onPressed: onTogglePause,
+                        style: OutlinedButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          side: BorderSide(color: bgColor, width: 1.75),
+                          foregroundColor: bgColor,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        child: Icon(
+                          isPaused
+                              ? Icons.mic_off_rounded
+                              : Icons.hearing_rounded,
+                          size: 26,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Wraps any target button/control so Voice Assistant "Find Button" can spotlight it.
+class HighlightedControlWrapper extends StatelessWidget {
+  const HighlightedControlWrapper({
+    super.key,
+    required this.controlId,
+    required this.activeHighlightId,
+    required this.child,
+    this.radius = 22,
+  });
+
+  final String controlId;
+  final String? activeHighlightId;
+  final Widget child;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted = activeHighlightId == controlId;
+    if (!highlighted) return child;
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: WeCareColors.indigoSoftBg,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: WeCareColors.calmIndigo,
+          width: 3,
+        ),
+      ),
+      child: child,
     );
   }
 }
@@ -751,9 +923,12 @@ Future<void> showVoiceMitrSheet({
   ExternalLaunchService? launchService,
   JozzAssistantController? jozzController,
 }) async {
-  if (jozzController != null && !jozzController.isAwake) {
-    // Greet immediately by name when opened via tap.
-    jozzController.wakeWithGreeting();
+  if (jozzController != null) {
+    jozzController.setSheetOpen(true);
+    if (!jozzController.isAwake) {
+      // Greet immediately by name in selected language and wait for voice.
+      jozzController.wakeWithGreeting();
+    }
   }
   await showModalBottomSheet<void>(
     context: context,
@@ -770,6 +945,7 @@ Future<void> showVoiceMitrSheet({
       jozzController: jozzController,
     ),
   );
+  jozzController?.setSheetOpen(false);
   // Only stop mic on close if there is no global hands-free Jozz controller.
   if (jozzController == null) {
     await speechService.stopListening();
@@ -804,14 +980,46 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
   bool _handsFreeLoop = true;
   bool _micAvailable = true;
 
-  static const _quickChips = <String>[
-    'What is my medicine schedule?',
-    'Call my daughter Meera',
-    'My kitchen tap is leaking, send a plumber',
-    'I took my morning medicine',
-    'Tell me a joke',
-    'Check an SMS scam',
-  ];
+  static List<String> _quickChipsForLocale(String localeCode) {
+    switch (localeCode) {
+      case 'hi':
+        return const <String>[
+          'मेरी दवाई का समय क्या है?',
+          'बेटी मीरा को कॉल करो',
+          'SOS बटन कहाँ है?',
+          'राजेश को कॉल करो',
+          'मैंने सुबह की दवाई ली',
+          'नया भाषा या मदद',
+        ];
+      case 'ml':
+        return const <String>[
+          'മീരയെ വിളിക്കൂ',
+          'രാജേഷിനെ വിളിക്കൂ',
+          'SOS ബട്ടൺ എവിടെയാണ്?',
+          'എന്റെ മരുന്ന് സമയം ഏതാണ്?',
+          'ഞാൻ രാവിലത്തെ മരുന്ന് എടുത്തു',
+          'വലിയ അക്ഷരം ബട്ടൺ കാണിക്കൂ',
+        ];
+      case 'ta':
+        return const <String>[
+          'மகள் மீராவை அழை',
+          'ராஜேஷை அழை',
+          'SOS பட்டன் எங்கே?',
+          'என் மருந்து நேரம் என்ன?',
+          'காலை மருந்து எடுத்தேன்',
+          'பெரிய எழுத்து பட்டன் காட்டு',
+        ];
+      default:
+        return const <String>[
+          'Where is the SOS button?',
+          'Call my daughter Meera',
+          'Call Rajesh',
+          'What is my medicine schedule?',
+          'I took my morning medicine',
+          'Find Extra-Large Text button',
+        ];
+    }
+  }
 
   @override
   void initState() {
@@ -995,7 +1203,13 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
   Future<void> _toggleMic() async {
     final jozz = widget.jozzController;
     if (jozz != null) {
-      await jozz.togglePaused();
+      if (jozz.isPaused) {
+        await jozz.togglePaused();
+      } else if (widget.speechService.isListening) {
+        await jozz.togglePaused();
+      } else {
+        await jozz.wakeWithGreeting();
+      }
       return;
     }
     if (widget.speechService.isListening) {
@@ -1286,7 +1500,8 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _quickChips.map((phrase) {
+              children: _quickChipsForLocale(widget.repository.localeCode)
+                  .map((phrase) {
                 return ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 56),
                   child: ActionChip(

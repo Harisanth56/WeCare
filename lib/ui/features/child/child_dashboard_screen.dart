@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/external_launch_service.dart';
+import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/l10n/app_localizations.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
@@ -533,7 +534,7 @@ class ChildDashboardScreen extends StatelessWidget {
                           Text(
                             repository.geminiApiKey.isEmpty
                                 ? 'Mode: Warm Offline Friend (No key needed)'
-                                : 'Mode: Gemini 2.5 Flash Free Tier Active',
+                                : 'Mode: ${repository.aiProvider.displayName} Active',
                             style: const TextStyle(
                               fontSize: 15,
                               color: WeCareColors.inkMuted,
@@ -570,11 +571,15 @@ class _GeminiKeyDialog extends StatefulWidget {
 
 class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
   late final TextEditingController _keyCtrl;
+  late VoiceAiProvider _selectedProvider;
+  String? _testStatus;
+  bool _testing = false;
 
   @override
   void initState() {
     super.initState();
     _keyCtrl = TextEditingController(text: widget.repository.geminiApiKey);
+    _selectedProvider = widget.repository.aiProvider;
   }
 
   @override
@@ -583,28 +588,80 @@ class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
     super.dispose();
   }
 
+  Future<void> _testConnection() async {
+    setState(() {
+      _testing = true;
+      _testStatus = 'Testing ${_selectedProvider.shortLabel}...';
+    });
+    final probe = VoiceIntentService(
+      apiKey: _keyCtrl.text.trim(),
+      provider: _selectedProvider,
+    );
+    final result = await probe.testConnection();
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _testStatus = result;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Voice Mitr AI Key (Free Gemini Tier)'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Paste a free Google AI Studio Gemini key to enable full human-like conversation & multi-language replies. Leave blank for built-in offline friend mode.',
-            style: TextStyle(fontSize: 15),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _keyCtrl,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Gemini API Key (AIza...)',
-              hintText: 'Optional — stored locally on device',
+      title: const Text('Hands-Free Voice AI Provider'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Choose your free AI brain (Gemini 2.5 Flash recommended for Indian languages, Groq for ultra-fast replies, or Hugging Face open-source Qwen 2.5):',
+              style: TextStyle(fontSize: 15),
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: VoiceAiProvider.values.map((p) {
+                return ChoiceChip(
+                  selected: _selectedProvider == p,
+                  onSelected: (_) => setState(() => _selectedProvider = p),
+                  label: Text(p.shortLabel),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _keyCtrl,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: switch (_selectedProvider) {
+                  VoiceAiProvider.gemini => 'Gemini API Key (AIza...)',
+                  VoiceAiProvider.groq => 'Groq API Key (gsk_...)',
+                  VoiceAiProvider.huggingFace => 'Hugging Face Token (hf_...)',
+                },
+                hintText: 'Optional — stored locally on device',
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _testing ? null : _testConnection,
+              icon: const Icon(Icons.bolt_rounded),
+              label: Text(_testing ? 'Testing...' : 'Test AI Connection'),
+            ),
+            if (_testStatus != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _testStatus!,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: WeCareColors.deepSageAccessible,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -616,10 +673,11 @@ class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
         ),
         ElevatedButton(
           onPressed: () async {
+            await widget.repository.setAiProvider(_selectedProvider);
             await widget.repository.setGeminiApiKey(_keyCtrl.text);
             if (context.mounted) Navigator.of(context).pop();
           },
-          child: const Text('Save Key'),
+          child: const Text('Save & Activate'),
         ),
       ],
     );

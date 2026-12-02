@@ -316,4 +316,28 @@ void main() {
 
     expect(find.textContaining('Calcium 500mg'), findsOneWidget);
   });
+
+  testWidgets('Inline Hands-Free Voice acts directly without opening a modal page',
+      (WidgetTester tester) async {
+    final repo = EcosystemRepository(startAuthenticated: true);
+    addTearDown(repo.dispose);
+    final initialRequests = repo.serviceRequests.length;
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    // Tap quick phrase right on Senior Simple home -> inline dock shows confirmation, no modal page
+    await tester.ensureVisible(find.text('"My tap is leaking"'));
+    await tester.tap(find.text('"My tap is leaking"'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Yes, Send Plumber'), findsOneWidget);
+    expect(find.text('Jozz — Hands-Free AI Friend'), findsNothing);
+
+    await tester.ensureVisible(find.text('Yes, Send Plumber'));
+    await tester.tap(find.text('Yes, Send Plumber'));
+    await tester.pumpAndSettle();
+
+    expect(repo.serviceRequests.length, initialRequests + 1);
+  });
 }

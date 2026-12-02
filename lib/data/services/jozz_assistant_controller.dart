@@ -6,27 +6,31 @@ import 'package:wecare/data/services/voice_intent_service.dart';
 import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 
-/// Global hands-free AI companion controller ("Jozz").
+/// Global hands-free AI companion controller.
 ///
-/// Runs continuously in the background while the app is open:
-/// - Standby mode listens quietly for "Jozz" / "Hey Jozz".
-/// - On wake word, responds with "Hi {username}..." and enters active
-///   multi-turn conversation mode (no need to repeat the wake word).
-/// - Executes every WeCare feature, medicine schedule action, and device
-///   contact call without requiring button clicks.
+/// Runs directly across the app with NO separate AI page or modal sheet:
+/// - Listens hands-free whenever the Senior view is open (unless paused).
+/// - In [requireWakeWord == false] (default for live app), responds directly to
+///   anything the user says without requiring a wake word.
+/// - Supports barge-in (tap to interrupt speaking and listen immediately),
+///   clean Android audio-focus delays, and inline Yes/No confirmations.
 class JozzAssistantController extends ChangeNotifier {
   JozzAssistantController({
     required this.repository,
     required this.intentService,
     required this.speechService,
     required this.launchService,
-  }) {
+    this.requireWakeWord = true,
+  })  : _lastLocaleCode = repository.localeCode,
+        _isAwake = !requireWakeWord {
     _messages.add(
       VoiceChatTurn(
         isUser: false,
-        text:
-            'Hi ${repository.medicalCard.seniorName}! Say "Hey Jozz" anytime—no button clicks needed.',
-        usedGemini: intentService.hasGeminiKey,
+        text: VoiceIntentService.buildWakeGreeting(
+          repository.medicalCard.seniorName,
+          localeCode: repository.localeCode,
+        ),
+        usedGemini: intentService.hasAiKey,
       ),
     );
     repository.addListener(_onRepositoryChanged);
@@ -36,26 +40,43 @@ class JozzAssistantController extends ChangeNotifier {
   final VoiceIntentService intentService;
   final VoiceSpeechService speechService;
   final ExternalLaunchService launchService;
+  final bool requireWakeWord;
 
   final List<VoiceChatTurn> _messages = <VoiceChatTurn>[];
   VoiceIntentPlan? _pendingPlan;
   String _partialTranscript = '';
-  bool _isAwake = false;
+  String _lastLocaleCode;
+  bool _isAwake;
   bool _isBusy = false;
   bool _isPaused = false;
+  bool _sheetOpen = false;
   bool _micAvailable = true;
   bool _started = false;
   bool _disposed = false;
-  int _silentAwakeCycles = 0;
+  int _silentCycles = 0;
   Timer? _restartTimer;
 
   List<VoiceChatTurn> get messages => List.unmodifiable(_messages);
+  VoiceChatTurn? get latestReply => _messages.isEmpty
+      ? null
+      : _messages.lastWhere(
+          (m) => !m.isUser,
+          orElse: () => _messages.last,
+        );
+  VoiceChatTurn? get latestUserMessage {
+    for (var i = _messages.length - 1; i >= 0; i--) {
+      if (_messages[i].isUser) return _messages[i];
+    }
+    return null;
+  }
+
   VoiceIntentPlan? get pendingPlan => _pendingPlan;
   String get partialTranscript => _partialTranscript;
   bool get isAwake => _isAwake;
   bool get isBusy => _isBusy;
   bool get isPaused => _isPaused;
   bool get micAvailable => _micAvailable;
+  bool get isSheetOpen => _sheetOpen;
 
   bool get shouldAutoListen =>
       !_disposed &&
@@ -63,10 +84,26 @@ class JozzAssistantController extends ChangeNotifier {
       _micAvailable &&
       speechService.platformEnabled &&
       repository.authStage == AuthEntryStage.authenticated &&
-      repository.activeRole == AppRole.senior;
+      (repository.activeRole == AppRole.senior || _sheetOpen);
 
   void _onRepositoryChanged() {
     if (_disposed) return;
+
+    if (_lastLocaleCode != repository.localeCode) {
+      _lastLocaleCode = repository.localeCode;
+      if (_messages.length == 1 && !_messages.first.isUser) {
+        _messages[0] = VoiceChatTurn(
+          isUser: false,
+          text: VoiceIntentService.buildWakeGreeting(
+            repository.medicalCard.seniorName,
+            localeCode: repository.localeCode,
+          ),
+          usedGemini: intentService.hasAiKey,
+        );
+      }
+      notifyListeners();
+    }
+
     if (shouldAutoListen &&
         !_started &&
         !speechService.isListening &&
@@ -82,41 +119,83 @@ class JozzAssistantController extends ChangeNotifier {
   void ensureStarted() {
     if (!shouldAutoListen) return;
     _started = true;
-    _scheduleListen(delayMs: 350);
+    _scheduleListen(delayMs: 450);
+  }
+
+  void setSheetOpen(bool open) {
+    if (_disposed || _sheetOpen == open) return;
+    _sheetOpen = open;
+    if (open) {
+      _micAvailable = true;
+      _isPaused = false;
+      _isAwake = true;
+      _silentCycles = 0;
+      if (shouldAutoListen &&
+          !_isBusy &&
+          !speechService.isSpeaking &&
+          !speechService.isListening) {
+        _scheduleListen(delayMs: 350);
+      }
+    }
+    notifyListeners();
   }
 
   Future<void> togglePaused() async {
     _isPaused = !_isPaused;
     _restartTimer?.cancel();
     if (_isPaused) {
-      _isAwake = false;
+      if (requireWakeWord) _isAwake = false;
       await speechService.stopListening();
       await speechService.stopSpeaking();
     } else {
       _micAvailable = true;
       _started = true;
-      _scheduleListen(delayMs: 250);
+      _isAwake = true;
+      _silentCycles = 0;
+      _scheduleListen(delayMs: 300);
     }
     notifyListeners();
   }
 
-  /// Wakes Jozz manually (e.g. if user taps the bar) and greets by name.
+  /// Interrupts speaking (barge-in) or resumes from pause and listens now.
+  Future<void> interruptAndListen() async {
+    if (_disposed) return;
+    _isPaused = false;
+    _micAvailable = true;
+    _started = true;
+    _isAwake = true;
+    _silentCycles = 0;
+    _restartTimer?.cancel();
+    await speechService.stopSpeaking();
+    if (speechService.isListening) {
+      return;
+    }
+    if (speechService.platformEnabled) {
+      await _startListeningCycle();
+    }
+    notifyListeners();
+  }
+
+  /// Wakes and speaks a warm greeting in-place, then listens hands-free.
   Future<void> wakeWithGreeting() async {
     if (_disposed || _isBusy) return;
     _isPaused = false;
     _micAvailable = true;
+    _started = true;
     _isAwake = true;
-    _silentAwakeCycles = 0;
+    _silentCycles = 0;
     _restartTimer?.cancel();
     await speechService.stopListening();
 
-    final greeting =
-        VoiceIntentService.buildWakeGreeting(repository.medicalCard.seniorName);
+    final greeting = VoiceIntentService.buildWakeGreeting(
+      repository.medicalCard.seniorName,
+      localeCode: repository.localeCode,
+    );
     _appendMessage(
       VoiceChatTurn(
         isUser: false,
         text: greeting,
-        usedGemini: intentService.hasGeminiKey,
+        usedGemini: intentService.hasAiKey,
       ),
     );
     notifyListeners();
@@ -126,7 +205,7 @@ class JozzAssistantController extends ChangeNotifier {
       localeCode: repository.localeCode,
     );
     if (!_disposed && shouldAutoListen) {
-      _scheduleListen(delayMs: 250);
+      _scheduleListen(delayMs: 350);
     }
   }
 
@@ -158,7 +237,10 @@ class JozzAssistantController extends ChangeNotifier {
         _partialTranscript = '';
         notifyListeners();
         if (words.trim().isNotEmpty) {
-          handleSpokenInput(words);
+          handleSpokenInput(
+            words,
+            bypassWakeCheck: !requireWakeWord || _sheetOpen || _isAwake,
+          );
         } else {
           _handleSilentSessionEnd();
         }
@@ -167,26 +249,29 @@ class JozzAssistantController extends ChangeNotifier {
     );
 
     if (!started && !_disposed) {
-      _micAvailable = false;
-      notifyListeners();
+      if (speechService.permissionDenied) {
+        _micAvailable = false;
+        notifyListeners();
+      } else {
+        // Transient initialization/busy error: retry calmly instead of locking out.
+        _silentCycles += 1;
+        _scheduleListen(delayMs: _silentCycles > 3 ? 2000 : 1000);
+      }
     }
   }
 
   void _handleSilentSessionEnd() {
     if (_disposed || _isBusy || speechService.isSpeaking) return;
     _partialTranscript = '';
-    if (_isAwake) {
-      _silentAwakeCycles += 1;
-      // After two quiet listening windows in active mode, return to standby
-      // wake-word listening so Jozz stays ready for "Hey Jozz".
-      if (_silentAwakeCycles >= 2) {
-        _isAwake = false;
-        _silentAwakeCycles = 0;
-      }
+    _silentCycles += 1;
+    if (requireWakeWord && _isAwake && !_sheetOpen && _silentCycles >= 5) {
+      _isAwake = false;
+      _silentCycles = 0;
     }
     notifyListeners();
     if (shouldAutoListen) {
-      _scheduleListen(delayMs: 550);
+      final backoffMs = _silentCycles >= 4 ? 1600 : 750;
+      _scheduleListen(delayMs: backoffMs);
     }
   }
 
@@ -197,9 +282,7 @@ class JozzAssistantController extends ChangeNotifier {
     }
   }
 
-  /// Processes a voice or typed utterance. When [bypassWakeCheck] is false and
-  /// Jozz is in standby, ignores speech that does not contain the "Jozz" wake
-  /// word and keeps listening quietly.
+  /// Processes a voice or quick-pill utterance and acts directly on the app.
   Future<void> handleSpokenInput(
     String rawText, {
     bool bypassWakeCheck = false,
@@ -210,47 +293,47 @@ class JozzAssistantController extends ChangeNotifier {
     var textToProcess = cleaned;
     var justWokeUp = false;
 
-    if (!_isAwake && !bypassWakeCheck) {
+    if (requireWakeWord && !_isAwake && !_sheetOpen && !bypassWakeCheck) {
       final wake = VoiceIntentService.parseWakePhrase(cleaned);
       if (!wake.detected) {
         if (shouldAutoListen) {
-          _scheduleListen(delayMs: 400);
+          _scheduleListen(delayMs: 500);
         }
         return;
       }
       _isAwake = true;
       justWokeUp = true;
-      _silentAwakeCycles = 0;
+      _silentCycles = 0;
       textToProcess = wake.commandText;
     } else {
       _isAwake = true;
-      _silentAwakeCycles = 0;
+      _silentCycles = 0;
     }
 
     _restartTimer?.cancel();
     await speechService.stopListening();
     if (_disposed) return;
 
-    // Wake word spoken alone ("Hey Jozz"): greet warmly by name and stay awake.
+    final locale = repository.localeCode;
+
     if (textToProcess.isEmpty) {
-      final userName = repository.medicalCard.seniorName;
-      final greeting = VoiceIntentService.buildWakeGreeting(userName);
+      final greeting = VoiceIntentService.buildWakeGreeting(
+        repository.medicalCard.seniorName,
+        localeCode: locale,
+      );
       _appendMessage(VoiceChatTurn(isUser: true, text: cleaned));
       _appendMessage(
         VoiceChatTurn(
           isUser: false,
           text: greeting,
-          usedGemini: intentService.hasGeminiKey,
+          usedGemini: intentService.hasAiKey,
         ),
       );
       notifyListeners();
 
-      await speechService.speakAndWait(
-        greeting,
-        localeCode: repository.localeCode,
-      );
+      await speechService.speakAndWait(greeting, localeCode: locale);
       if (!_disposed && shouldAutoListen) {
-        _scheduleListen(delayMs: 250);
+        _scheduleListen(delayMs: 350);
       }
       return;
     }
@@ -259,105 +342,113 @@ class JozzAssistantController extends ChangeNotifier {
     _appendMessage(VoiceChatTurn(isUser: true, text: cleaned));
     notifyListeners();
 
-    final elderContext = repository.buildVoiceContext(
-      hasPendingConfirmation: _pendingPlan != null,
-      pendingConfirmationSummary: _pendingPlan?.confirmLabel,
-    );
-    final plan = await intentService.resolveIntent(
-      textToProcess,
-      context: elderContext,
-    );
+    VoiceIntentPlan? resolvedPlan;
+    String replyText = '';
+
+    try {
+      final elderContext = repository.buildVoiceContext(
+        hasPendingConfirmation: _pendingPlan != null,
+        pendingConfirmationSummary: _pendingPlan?.confirmLabel,
+      );
+      final plan = await intentService.resolveIntent(
+        textToProcess,
+        context: elderContext,
+      );
+      resolvedPlan = plan;
+      if (_disposed) return;
+
+      if (plan.actionType == VoiceActionType.confirmPending &&
+          _pendingPlan != null) {
+        final toConfirm = _pendingPlan!;
+        _pendingPlan = null;
+        final overrideReply = await repository.executeConfirmedVoicePlan(
+          toConfirm,
+          launchService: launchService,
+        );
+        replyText =
+            overrideReply ?? VoiceIntentService.localizedConfirmReply(locale);
+      } else if (plan.actionType == VoiceActionType.cancelPending &&
+          _pendingPlan != null) {
+        _pendingPlan = null;
+        replyText = VoiceIntentService.localizedCancelReply(locale);
+      } else {
+        String? dynamicReply;
+        if (!plan.requiresConfirmation) {
+          dynamicReply = await repository.executeConfirmedVoicePlan(
+            plan,
+            launchService: launchService,
+          );
+        }
+        if (_disposed) return;
+
+        replyText = dynamicReply ?? plan.spokenReply;
+        final userName = repository.medicalCard.seniorName;
+        if (justWokeUp &&
+            !replyText.toLowerCase().contains(userName.toLowerCase())) {
+          final prefix = VoiceIntentService.tr(
+            locale,
+            en: 'Hi $userName!',
+            hi: 'नमस्ते $userName!',
+            ml: 'നമസ്കാരം $userName!',
+            ta: 'வணக்கம் $userName!',
+          );
+          replyText = '$prefix $replyText';
+        }
+
+        if (plan.actionType == VoiceActionType.sleepAssistant) {
+          if (requireWakeWord) {
+            _isAwake = false;
+          } else {
+            _isPaused = true;
+          }
+        }
+        _pendingPlan = plan.requiresConfirmation ? plan : null;
+      }
+    } catch (_) {
+      replyText = VoiceIntentService.tr(
+        locale,
+        en: 'I am right here with you. Could you please say that again?',
+        hi: 'मैं आपके साथ हूँ। कृपया एक बार फिर बोलिए।',
+        ml: 'ഞാൻ ഇവിടെയുണ്ട്. ദയവായി ഒരിക്കൽ കൂടി പറയൂ.',
+        ta: 'நான் இங்கே இருக்கிறேன். தயவுசெய்து மீண்டும் சொல்லுங்கள்.',
+      );
+    } finally {
+      _isBusy = false;
+    }
+
     if (_disposed) return;
 
-    // Handle verbal confirmation of pending action.
-    if (plan.actionType == VoiceActionType.confirmPending &&
-        _pendingPlan != null) {
-      final toConfirm = _pendingPlan!;
-      _pendingPlan = null;
-      _isBusy = false;
-      final overrideReply = await repository.executeConfirmedVoicePlan(
-        toConfirm,
-        launchService: launchService,
-      );
-      final reply = overrideReply ?? plan.spokenReply;
-      _appendMessage(VoiceChatTurn(isUser: false, text: reply));
-      notifyListeners();
-      await speechService.speakAndWait(
-        reply,
-        localeCode: repository.localeCode,
-      );
-      if (!_disposed && shouldAutoListen) {
-        _scheduleListen(delayMs: 250);
-      }
-      return;
-    }
-
-    if (plan.actionType == VoiceActionType.cancelPending &&
-        _pendingPlan != null) {
-      _pendingPlan = null;
-      _isBusy = false;
-      _appendMessage(VoiceChatTurn(isUser: false, text: plan.spokenReply));
-      notifyListeners();
-      await speechService.speakAndWait(
-        plan.spokenReply,
-        localeCode: repository.localeCode,
-      );
-      if (!_disposed && shouldAutoListen) {
-        _scheduleListen(delayMs: 250);
-      }
-      return;
-    }
-
-    String? dynamicReply;
-    if (!plan.requiresConfirmation) {
-      dynamicReply = await repository.executeConfirmedVoicePlan(
-        plan,
-        launchService: launchService,
-      );
-    }
-    if (_disposed) return;
-
-    var finalReply = dynamicReply ?? plan.spokenReply;
-    final userName = repository.medicalCard.seniorName;
-    if (justWokeUp &&
-        !finalReply.toLowerCase().contains(userName.toLowerCase())) {
-      finalReply = 'Hi $userName! $finalReply';
-    }
-
-    if (plan.actionType == VoiceActionType.sleepAssistant) {
-      _isAwake = false;
-    }
-
-    _isBusy = false;
-    _pendingPlan = plan.requiresConfirmation ? plan : null;
     _appendMessage(
       VoiceChatTurn(
         isUser: false,
-        text: finalReply,
-        usedGemini: plan.usedGemini,
+        text: replyText,
+        usedGemini: resolvedPlan?.usedGemini ?? false,
       ),
     );
     notifyListeners();
 
+    final activeLocaleAfterPlan = repository.localeCode;
     await speechService.speakAndWait(
-      finalReply,
-      localeCode: repository.localeCode,
+      replyText,
+      localeCode: activeLocaleAfterPlan,
     );
 
-    if (!_disposed &&
-        shouldAutoListen &&
-        plan.actionType != VoiceActionType.triggerSos &&
-        plan.actionType != VoiceActionType.callDaughter &&
-        plan.actionType != VoiceActionType.callPrimaryNeighbour &&
-        plan.actionType != VoiceActionType.callContact) {
-      _scheduleListen(delayMs: 250);
-    } else if (!_disposed && shouldAutoListen) {
-      // After launching an external call or SOS, return to standby after a brief
-      // settle delay so "Hey Jozz, I am safe" remains available hands-free.
-      if (plan.actionType != VoiceActionType.triggerSos) {
-        _isAwake = false;
+    if (!_disposed && shouldAutoListen) {
+      final isCallOrSos = resolvedPlan != null &&
+          (resolvedPlan.actionType == VoiceActionType.triggerSos ||
+              resolvedPlan.actionType == VoiceActionType.callDaughter ||
+              resolvedPlan.actionType == VoiceActionType.callPrimaryNeighbour ||
+              resolvedPlan.actionType == VoiceActionType.callContact);
+      if (isCallOrSos) {
+        if (requireWakeWord &&
+            resolvedPlan.actionType != VoiceActionType.triggerSos &&
+            !_sheetOpen) {
+          _isAwake = false;
+        }
+        _scheduleListen(delayMs: 1200);
+      } else {
+        _scheduleListen(delayMs: 380);
       }
-      _scheduleListen(delayMs: 1200);
     }
   }
 
@@ -369,30 +460,27 @@ class JozzAssistantController extends ChangeNotifier {
       plan,
       launchService: launchService,
     );
-    final reply = overrideReply ?? 'Done! Your request has been sent safely.';
+    final locale = repository.localeCode;
+    final reply =
+        overrideReply ?? VoiceIntentService.localizedConfirmReply(locale);
     _appendMessage(VoiceChatTurn(isUser: false, text: reply));
     notifyListeners();
-    await speechService.speakAndWait(
-      reply,
-      localeCode: repository.localeCode,
-    );
+    await speechService.speakAndWait(reply, localeCode: locale);
     if (!_disposed && shouldAutoListen) {
-      _scheduleListen(delayMs: 250);
+      _scheduleListen(delayMs: 380);
     }
   }
 
   Future<void> cancelPendingFromUi() async {
     if (_pendingPlan == null || _disposed) return;
     _pendingPlan = null;
-    const reply = 'No problem at all—cancelled. Nothing was sent.';
-    _appendMessage(const VoiceChatTurn(isUser: false, text: reply));
+    final locale = repository.localeCode;
+    final reply = VoiceIntentService.localizedCancelReply(locale);
+    _appendMessage(VoiceChatTurn(isUser: false, text: reply));
     notifyListeners();
-    await speechService.speakAndWait(
-      reply,
-      localeCode: repository.localeCode,
-    );
+    await speechService.speakAndWait(reply, localeCode: locale);
     if (!_disposed && shouldAutoListen) {
-      _scheduleListen(delayMs: 250);
+      _scheduleListen(delayMs: 380);
     }
   }
 

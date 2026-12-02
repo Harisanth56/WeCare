@@ -44,9 +44,11 @@ class EcosystemRepository extends ChangeNotifier {
   static const String _keyPendingOfflineMedSync = 'wecare_pending_med_sync';
   static const String _keyNeighboursJson = 'wecare_neighbours_json';
   static const String _keyGeminiApiKey = 'wecare_gemini_api_key';
+  static const String _keyAiProvider = 'wecare_ai_provider';
   static const String _keyAccountsJson = 'wecare_accounts_json';
 
   String _geminiApiKey = const String.fromEnvironment('GEMINI_API_KEY');
+  VoiceAiProvider _aiProvider = VoiceAiProvider.gemini;
   AuthEntryStage _authStage = AuthEntryStage.welcome;
   String? _activeVolunteerKycId;
   String _activeAccountId = 'acc_senior_narayanan';
@@ -85,6 +87,8 @@ class EcosystemRepository extends ChangeNotifier {
   bool _extraLargeText = false;
   String _localeCode = 'en';
   bool _showUpiSandboxTab = false;
+  String? _highlightedControlId;
+  String? _highlightedControlLabel;
 
   bool _checkedInToday = false;
   String _checkInTimeLabel = 'Pending morning check-in';
@@ -415,6 +419,21 @@ class EcosystemRepository extends ChangeNotifier {
   bool get extraLargeText => _extraLargeText;
   String get localeCode => _localeCode;
   bool get showUpiSandboxTab => _showUpiSandboxTab;
+  String? get highlightedControlId => _highlightedControlId;
+  String? get highlightedControlLabel => _highlightedControlLabel;
+
+  void setHighlightedControl(String? id, {String? label}) {
+    _highlightedControlId = id;
+    _highlightedControlLabel = label;
+    notifyListeners();
+  }
+
+  void clearHighlightedControl() {
+    if (_highlightedControlId == null && _highlightedControlLabel == null) return;
+    _highlightedControlId = null;
+    _highlightedControlLabel = null;
+    notifyListeners();
+  }
 
   bool get isVolunteerPendingApproval {
     if (_activeVolunteerKycId == null) return false;
@@ -553,6 +572,13 @@ class EcosystemRepository extends ChangeNotifier {
     if (savedGeminiKey != null && savedGeminiKey.trim().isNotEmpty) {
       _geminiApiKey = savedGeminiKey.trim();
     }
+    final savedProvider = prefs.getString(_keyAiProvider);
+    if (savedProvider != null) {
+      _aiProvider = VoiceAiProvider.values.firstWhere(
+        (p) => p.name == savedProvider,
+        orElse: () => VoiceAiProvider.gemini,
+      );
+    }
 
     final accountsRaw = prefs.getString(_keyAccountsJson);
     if (accountsRaw != null && accountsRaw.isNotEmpty) {
@@ -579,11 +605,18 @@ class EcosystemRepository extends ChangeNotifier {
   }
 
   String get geminiApiKey => _geminiApiKey;
+  VoiceAiProvider get aiProvider => _aiProvider;
 
   Future<void> setGeminiApiKey(String key) async {
     _geminiApiKey = key.trim();
     notifyListeners();
     await _prefs?.setString(_keyGeminiApiKey, _geminiApiKey);
+  }
+
+  Future<void> setAiProvider(VoiceAiProvider provider) async {
+    _aiProvider = provider;
+    notifyListeners();
+    await _prefs?.setString(_keyAiProvider, provider.name);
   }
 
   VoiceElderContext buildVoiceContext({
@@ -1370,6 +1403,23 @@ class EcosystemRepository extends ChangeNotifier {
         setActiveRole(AppRole.senior);
         setSeniorSubRoute(SeniorSubRoute.home);
         return null;
+      case VoiceActionType.findButton:
+        final controlId = (plan.targetName ?? 'sos_button').trim();
+        setActiveRole(AppRole.senior);
+        setSeniorSubRoute(SeniorSubRoute.home);
+        if (controlId == 'sos_button' ||
+            controlId == 'take_medicine_button' ||
+            controlId == 'call_meera_button' ||
+            controlId == 'check_in_button' ||
+            controlId == 'extra_large_text_chip' ||
+            controlId == 'read_aloud_button') {
+          _seniorViewMode = SeniorViewMode.simple;
+        }
+        setHighlightedControl(
+          controlId,
+          label: _friendlyControlName(controlId),
+        );
+        return null;
       case VoiceActionType.openMedicalCard:
       case VoiceActionType.readMedicineSchedule:
         setActiveRole(AppRole.senior);
@@ -1399,14 +1449,32 @@ class EcosystemRepository extends ChangeNotifier {
       case VoiceActionType.markSpecificMedicineTaken:
         final med = _findMatchingMedicine(plan.targetName);
         if (med.taken) {
-          return '${med.name} at ${med.slotLabel} is already marked as taken today, ${_medicalCard.seniorName}.';
+          return VoiceIntentService.tr(
+            _localeCode,
+            en: '${med.name} at ${med.slotLabel} is already marked as taken today, ${_medicalCard.seniorName}.',
+            hi: '${med.name} (${med.slotLabel}) पहले से ही ली हुई चिह्नित है, ${_medicalCard.seniorName}।',
+            ml: '${med.name} (${med.slotLabel}) ഇന്ന് ഇതിനകം എടുത്തതായി രേഖപ്പെടുത്തിയിട്ടുണ്ട്, ${_medicalCard.seniorName}.',
+            ta: '${med.name} (${med.slotLabel}) ஏற்கனவே எடுத்ததாக குறிக்கப்பட்டுள்ளது, ${_medicalCard.seniorName}.',
+          );
         }
         toggleMedicineTaken(med.id);
-        return 'Done, ${_medicalCard.seniorName}! I marked ${med.name} (${med.slotLabel}) as taken and notified Meera.';
+        return VoiceIntentService.tr(
+          _localeCode,
+          en: 'Done, ${_medicalCard.seniorName}! I marked ${med.name} (${med.slotLabel}) as taken and notified Meera.',
+          hi: 'हो गया, ${_medicalCard.seniorName}! मैंने ${med.name} (${med.slotLabel}) को ली हुई दर्ज कर मीरा को बता दिया है।',
+          ml: 'ശരി, ${_medicalCard.seniorName}! ${med.name} (${med.slotLabel}) എടുത്തതായി രേഖപ്പെടുത്തി മീരയെ അറിയിച്ചു.',
+          ta: 'சரி, ${_medicalCard.seniorName}! ${med.name} (${med.slotLabel}) எடுத்ததாகப் பதிவு செய்து மீராவுக்குத் தெரிவித்தேன்.',
+        );
       case VoiceActionType.requestMedicineRefill:
         final med = _findMatchingMedicine(plan.targetName);
         requestMedicineRefill(med.id);
-        return 'Refill request for ${med.name} sent to Sree Krishna Pharmacy.';
+        return VoiceIntentService.tr(
+          _localeCode,
+          en: 'Refill request for ${med.name} sent to Sree Krishna Pharmacy.',
+          hi: '${med.name} के रिफिल का अनुरोध श्री कृष्ण फार्मेसी को भेज दिया गया है।',
+          ml: '${med.name} വീണ്ടും ഓർഡർ ചെയ്യാനുള്ള അഭ്യർത്ഥന ശ്രീകൃഷ്ണ ഫാർമസിയിലേക്ക് അയച്ചു.',
+          ta: '${med.name} மறு நிரப்பல் கோரிக்கை ஸ்ரீ கிருஷ்ணா மருந்தகத்திற்கு அனுப்பப்பட்டது.',
+        );
       case VoiceActionType.logWellnessGood:
         await logWellnessGood();
         return null;
@@ -1629,6 +1697,31 @@ class EcosystemRepository extends ChangeNotifier {
     return _communityEvents.first;
   }
 
+  String _friendlyControlName(String id) {
+    switch (id) {
+      case 'sos_button':
+        return 'NEED HELP NOW (SOS)';
+      case 'take_medicine_button':
+        return 'Take Medicine';
+      case 'call_meera_button':
+        return 'Call Daughter Meera';
+      case 'check_in_button':
+        return "I'm Doing Good Today";
+      case 'extra_large_text_chip':
+        return 'Extra-Large Text';
+      case 'view_mode_button':
+        return 'View Mode';
+      case 'language_switch_pill':
+        return 'Language Switch';
+      case 'account_profile_button':
+        return 'Account & Profiles';
+      case 'read_aloud_button':
+        return 'Read Aloud';
+      default:
+        return 'Highlighted Button';
+    }
+  }
+
   Future<String?> _callNamedContact(
     String? rawQuery,
     ExternalLaunchService? launchService,
@@ -1636,23 +1729,82 @@ class EcosystemRepository extends ChangeNotifier {
     final query = (rawQuery ?? '').trim();
     final lower = query.toLowerCase();
 
-    if (lower.contains('108') || lower.contains('ambulance')) {
+    if (lower.contains('108') ||
+        lower.contains('ambulance') ||
+        lower.contains('ആംബുലൻസ്') ||
+        lower.contains('एम्बुलेंस') ||
+        lower.contains('ஆம்புலன்ஸ்')) {
       await launchService?.callPhone('108');
-      return 'Calling ambulance 108 right now.';
+      return VoiceIntentService.tr(
+        _localeCode,
+        en: 'Calling ambulance 108 right now.',
+        hi: 'अभी एम्बुलेंस 108 पर कॉल कर रहा हूँ।',
+        ml: 'ആംബുലൻസ് 108-ലേക്ക് ഇപ്പോൾ വിളിക്കുന്നു.',
+        ta: 'ஆம்புலன்ஸ் 108-ஐ இப்போது அழைக்கிறேன்.',
+      );
     }
-    if (lower.contains('112') || lower.contains('police')) {
+    if (lower.contains('112') ||
+        lower.contains('police') ||
+        lower.contains('പോലീസ്') ||
+        lower.contains('पुलिस') ||
+        lower.contains('போலீஸ்')) {
       await launchService?.callPhone('112');
-      return 'Calling emergency helpline 112 right now.';
+      return VoiceIntentService.tr(
+        _localeCode,
+        en: 'Calling emergency helpline 112 right now.',
+        hi: 'अभी आपातकालीन हेल्पलाइन 112 पर कॉल कर रहा हूँ।',
+        ml: 'അടിയന്തര ഹെൽപ്പ്‌ലൈൻ 112-ലേക്ക് ഇപ്പോൾ വിളിക്കുന്നു.',
+        ta: 'அவசர உதவி எண் 112-ஐ இப்போது அழைக்கிறேன்.',
+      );
     }
-    if (lower.contains('meera') || lower.contains('daughter')) {
+    if (lower.contains('meera') ||
+        lower.contains('daughter') ||
+        lower.contains('മീര') ||
+        lower.contains('मीरा') ||
+        lower.contains('மீரா')) {
       await launchService?.callPhone(_medicalCard.emergencyContactPhone);
-      return 'Calling your daughter Meera right now.';
+      return VoiceIntentService.tr(
+        _localeCode,
+        en: 'Calling your daughter Meera right now.',
+        hi: 'अभी आपकी बेटी मीरा को कॉल कर रहा हूँ।',
+        ml: 'നിങ്ങളുടെ മകൾ മീരയെ ഇപ്പോൾ വിളിക്കുന്നു.',
+        ta: 'உங்கள் மகள் மீராவை இப்போது அழைக்கிறேன்.',
+      );
     }
     for (final nbr in _linkedNeighbours) {
-      final firstName = nbr.name.split(' ').first.toLowerCase();
-      if (lower.contains(firstName)) {
+      final words = nbr.name.toLowerCase().split(RegExp(r'[\s()]+'));
+      if (words.any((w) => w.length >= 3 && lower.contains(w)) ||
+          (lower.contains('രാജേഷ') &&
+              nbr.name.toLowerCase().contains('rajesh')) ||
+          (lower.contains('राजेश') &&
+              nbr.name.toLowerCase().contains('rajesh')) ||
+          (lower.contains('ராஜேஷ') &&
+              nbr.name.toLowerCase().contains('rajesh'))) {
         await launchService?.callPhone(nbr.phone);
-        return 'Calling your neighbour ${nbr.name} right now.';
+        return VoiceIntentService.tr(
+          _localeCode,
+          en: 'Calling your neighbour ${nbr.name} right now.',
+          hi: 'अभी आपके पड़ोसी ${nbr.name} को कॉल कर रहा हूँ।',
+          ml: 'നിങ്ങളുടെ അയൽക്കാരൻ ${nbr.name}-നെ ഇപ്പോൾ വിളിക്കുന്നു.',
+          ta: 'உங்கள் அண்டை வீட்டுக்காரர் ${nbr.name}-ஐ இப்போது அழைக்கிறேன்.',
+        );
+      }
+    }
+    for (final acc in _accounts) {
+      final phoneLike = RegExp(r'[0-9]{6,}').hasMatch(acc.contact);
+      if (phoneLike &&
+          acc.fullName
+              .toLowerCase()
+              .split(RegExp(r'[\s()]+'))
+              .any((w) => w.length >= 3 && lower.contains(w))) {
+        await launchService?.callPhone(acc.contact);
+        return VoiceIntentService.tr(
+          _localeCode,
+          en: 'Calling ${acc.fullName} right now.',
+          hi: 'अभी ${acc.fullName} को कॉल कर रहा हूँ।',
+          ml: '${acc.fullName}-നെ ഇപ്പോൾ വിളിക്കുന്നു.',
+          ta: '${acc.fullName}-ஐ இப்போது அழைக்கிறேன்.',
+        );
       }
     }
     for (final partner in _partners) {
@@ -1663,23 +1815,47 @@ class EcosystemRepository extends ChangeNotifier {
           (lower.contains('auto') && partner.id == 'partner_auto') ||
           (lower.contains('kirana') && partner.id == 'partner_groceries')) {
         await launchService?.callPhone(partner.phone);
-        return 'Calling ${partner.name} right now.';
+        return VoiceIntentService.tr(
+          _localeCode,
+          en: 'Calling ${partner.name} right now.',
+          hi: 'अभी ${partner.name} को कॉल कर रहा हूँ।',
+          ml: '${partner.name}-ലേക്ക് ഇപ്പോൾ വിളിക്കുന്നു.',
+          ta: '${partner.name}-ஐ இப்போது அழைக்கிறேன்.',
+        );
       }
     }
 
     if (RegExp(r'^[+0-9\s-]{6,}$').hasMatch(query)) {
       await launchService?.callPhone(query);
-      return 'Calling $query right now.';
+      return VoiceIntentService.tr(
+        _localeCode,
+        en: 'Calling $query right now.',
+        hi: 'अभी $query पर कॉल कर रहा हूँ।',
+        ml: '$query നമ്പറിലേക്ക് ഇപ്പോൾ വിളിക്കുന്നു.',
+        ta: '$query எண்ணை இப்போது அழைக்கிறேன்.',
+      );
     }
 
     final deviceMatches = await launchService?.searchContacts(query) ?? const [];
     if (deviceMatches.isNotEmpty) {
       final match = deviceMatches.first;
       await launchService?.callPhone(match.phone);
-      return 'Calling ${match.name} from your contacts right now.';
+      return VoiceIntentService.tr(
+        _localeCode,
+        en: 'Calling ${match.name} from your contacts right now.',
+        hi: 'आपके संपर्कों से ${match.name} को अभी कॉल कर रहा हूँ।',
+        ml: 'നിങ്ങളുടെ കോൺടാക്റ്റുകളിൽ നിന്ന് ${match.name}-നെ ഇപ്പോൾ വിളിക്കുന്നു.',
+        ta: 'உங்கள் தொடர்புகளிலிருந்து ${match.name}-ஐ இப்போது அழைக்கிறேன்.',
+      );
     }
 
-    return 'I could not find "$query" in your contacts yet. You can say Call Meera, Call Rajesh, or grant Contacts permission when asked.';
+    return VoiceIntentService.tr(
+      _localeCode,
+      en: 'I could not find "$query" in your contacts yet. You can say Call Meera, Call Rajesh, Call Anitha, Call 108, or grant Contacts permission on Android.',
+      hi: 'मुझे आपके संपर्कों में "$query" अभी नहीं मिला। आप मीरा, राजेश, अनिता या 108 को कॉल करने के लिए कह सकते हैं।',
+      ml: '"$query" എന്ന കോൺടാക്റ്റ് ഇതുവരെ കണ്ടെത്താനായില്ല. മീരയെ വിളിക്കൂ, രാജേഷിനെ വിളിക്കൂ, അല്ലെങ്കിൽ 108 വിളിക്കൂ എന്ന് പറയാം.',
+      ta: '"$query" உங்கள் தொடர்புகளில் கிடைக்கவில்லை. மீரா, ராஜேஷ் அல்லது 108-ஐ அழைக்கச் சொல்லலாம்.',
+    );
   }
 
   Future<String?> _whatsAppNamedContact(
