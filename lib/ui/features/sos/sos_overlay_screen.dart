@@ -46,6 +46,26 @@ class SosOverlayScreen extends StatelessWidget {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  ElevatedButton.icon(
+                    onPressed:
+                        isCountdown ? repository.cancelSos : repository.resolveSos,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(120, 48),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      backgroundColor: WeCareColors.cardWhite,
+                      foregroundColor: WeCareColors.charcoalInk,
+                      elevation: 0,
+                      side: const BorderSide(
+                        color: WeCareColors.strongBorder,
+                        width: 1.5,
+                      ),
+                    ),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                    label: Text(l10n.backToHome),
+                  ),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,

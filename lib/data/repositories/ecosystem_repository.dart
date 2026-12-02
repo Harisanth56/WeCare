@@ -325,9 +325,9 @@ class EcosystemRepository extends ChangeNotifier {
 
   final List<CommunityEvent> _communityEvents = <CommunityEvent>[
     const CommunityEvent(
-      id: 'evt_walk',
-      title: 'Evening Colony Walk with Anitha',
-      whenWhere: 'Today, 5:00 PM • Green Park Gate',
+      id: 'evt_tea',
+      title: 'Morning Laughter & Tea Circle',
+      whenWhere: 'Tomorrow, 8:00 AM • Green Park Gazebo',
       rsvpJoined: false,
     ),
     const CommunityEvent(

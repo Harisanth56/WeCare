@@ -88,6 +88,16 @@ void main() {
     await tester.tap(find.text('NEED HELP NOW'));
     await tester.pump(const Duration(seconds: 4));
     expect(find.text('Help Is On The Way'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Back to Home'));
+    await tester.tap(find.text('Back to Home'));
+    await tester.pumpAndSettle();
+    expect(find.text('NEED HELP NOW'), findsOneWidget);
+
+    await tester.tap(find.text('NEED HELP NOW'));
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('Help Is On The Way'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Mark Safe & Close Alert'));
     await tester.tap(find.text('Mark Safe & Close Alert'));

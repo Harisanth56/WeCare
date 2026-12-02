@@ -143,7 +143,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '$medsSummary • Neighbour Anitha is walking at 5 PM.',
+                  medsSummary,
                   style: const TextStyle(
                     fontSize: 17,
                     color: WeCareColors.charcoalInk,
@@ -158,7 +158,7 @@ class SeniorIntermediateScreen extends StatelessWidget {
                   children: [
                     ReadAloudButton(
                       textToRead:
-                          '${l10n.goodMorning}, ${repository.medicalCard.seniorName}! $medsSummary. Anitha next door is walking at 5 PM.',
+                          '${l10n.goodMorning}, ${repository.medicalCard.seniorName}! $medsSummary.',
                       speechService: speechService,
                       localeCode: repository.localeCode,
                     ),
