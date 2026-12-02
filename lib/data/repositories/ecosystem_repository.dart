@@ -100,7 +100,11 @@ class EcosystemRepository extends ChangeNotifier {
   int _sosSecondsRemaining = 3;
   bool _sirenMuted = false;
   bool _neighbourWhatsAppDispatched = false;
+  int _sosAlertVersion = 0;
+  String _sosTriggeredAtLabel = 'Just now';
+  String? _sosRespondedByAdmin;
   Timer? _sosTimer;
+  StreamSubscription<List<Map<String, dynamic>>>? _sosStreamSub;
 
   String _activeScamRuleBanner =
       'Pattern #408: "Digital Arrest & Fake Electricity Cut" active across 24 wards.';
@@ -462,6 +466,9 @@ class EcosystemRepository extends ChangeNotifier {
   int get sosSecondsRemaining => _sosSecondsRemaining;
   bool get sirenMuted => _sirenMuted;
   bool get neighbourWhatsAppDispatched => _neighbourWhatsAppDispatched;
+  int get sosAlertVersion => _sosAlertVersion;
+  String get sosTriggeredAtLabel => _sosTriggeredAtLabel;
+  String? get sosRespondedByAdmin => _sosRespondedByAdmin;
 
   String get activeScamRuleBanner => _activeScamRuleBanner;
   ScamAnalysisResult? get lastScamAnalysis => _lastScamAnalysis;
@@ -514,6 +521,55 @@ class EcosystemRepository extends ChangeNotifier {
     );
     await _medicineNotifications.syncDailyReminders(_medicines);
     await flushOfflineMedicineQueue();
+    _subscribeRemoteSos();
+  }
+
+  void _subscribeRemoteSos() {
+    _sosStreamSub?.cancel();
+    final stream = _supabase.streamSeniorSos('senior_narayanan');
+    if (stream == null) return;
+    _sosStreamSub = stream.listen(
+      (rows) {
+        if (rows.isEmpty) return;
+        final row = rows.first;
+        final phase = row['phase'] as String? ?? '';
+        if (phase == 'countdown' && _sosPhase == SosPhase.idle) {
+          _sosAlertVersion += 1;
+          _sosPhase = SosPhase.countdown;
+          _sosSecondsRemaining = 3;
+          _sosTriggeredAtLabel = _formatClock(DateTime.now());
+          _sirenMuted = row['siren_muted'] as bool? ?? false;
+          _neighbourWhatsAppDispatched =
+              row['whatsapp_dispatched'] as bool? ?? false;
+          notifyListeners();
+        } else if (phase == 'active' && _sosPhase != SosPhase.active) {
+          if (_sosPhase == SosPhase.idle) {
+            _sosAlertVersion += 1;
+            _sosTriggeredAtLabel = _formatClock(DateTime.now());
+          }
+          _sosPhase = SosPhase.active;
+          _sosSecondsRemaining = 0;
+          _sirenMuted = row['siren_muted'] as bool? ?? false;
+          _neighbourWhatsAppDispatched =
+              row['whatsapp_dispatched'] as bool? ?? false;
+          notifyListeners();
+        } else if (phase == 'resolved' && _sosPhase != SosPhase.idle) {
+          _sosTimer?.cancel();
+          _sosPhase = SosPhase.idle;
+          _sosSecondsRemaining = 3;
+          _sosRespondedByAdmin = null;
+          notifyListeners();
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  String _formatClock(DateTime dt) {
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final min = dt.minute.toString().padLeft(2, '0');
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$hour12:$min $period';
   }
 
   void _hydrateFromPrefs() {
@@ -1157,11 +1213,25 @@ class EcosystemRepository extends ChangeNotifier {
   // SOS 3-second Safe-Cancel Cascade
   void triggerSosCountdown() {
     _sosTimer?.cancel();
+    _sosAlertVersion += 1;
     _sosPhase = SosPhase.countdown;
     _sosSecondsRemaining = 3;
+    _sosTriggeredAtLabel = _formatClock(DateTime.now());
+    _sosRespondedByAdmin = null;
     _sirenMuted = false;
     _neighbourWhatsAppDispatched = false;
     notifyListeners();
+    _medicineNotifications.showSosAlertNotification(
+      seniorName: _medicalCard.seniorName,
+      address: _medicalCard.address,
+      isCountdown: true,
+    );
+    _supabase.upsertSosEvent(
+      seniorId: 'senior_narayanan',
+      phase: 'countdown',
+      sirenMuted: _sirenMuted,
+      whatsappDispatched: _neighbourWhatsAppDispatched,
+    );
 
     _sosTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_sosPhase != SosPhase.countdown) {
@@ -1180,9 +1250,19 @@ class EcosystemRepository extends ChangeNotifier {
 
   void dispatchSosNow() {
     _sosTimer?.cancel();
+    if (_sosPhase == SosPhase.idle) {
+      _sosAlertVersion += 1;
+      _sosTriggeredAtLabel = _formatClock(DateTime.now());
+      _sosRespondedByAdmin = null;
+    }
     _sosPhase = SosPhase.active;
     _sosSecondsRemaining = 0;
     notifyListeners();
+    _medicineNotifications.showSosAlertNotification(
+      seniorName: _medicalCard.seniorName,
+      address: _medicalCard.address,
+      isCountdown: false,
+    );
     _supabase.upsertSosEvent(
       seniorId: 'senior_narayanan',
       phase: 'active',
@@ -1191,11 +1271,26 @@ class EcosystemRepository extends ChangeNotifier {
     );
   }
 
+  void respondToSosAsAdmin([String? responderName]) {
+    final trimmed = responderName?.trim();
+    _sosRespondedByAdmin = (trimmed != null && trimmed.isNotEmpty)
+        ? trimmed
+        : 'Ward 12 Volunteer & RWA Desk';
+    notifyListeners();
+  }
+
   void cancelSos() {
     _sosTimer?.cancel();
     _sosPhase = SosPhase.idle;
     _sosSecondsRemaining = 3;
+    _sosRespondedByAdmin = null;
     notifyListeners();
+    _supabase.upsertSosEvent(
+      seniorId: 'senior_narayanan',
+      phase: 'resolved',
+      sirenMuted: true,
+      whatsappDispatched: _neighbourWhatsAppDispatched,
+    );
   }
 
   void resolveSos() {
@@ -1203,6 +1298,7 @@ class EcosystemRepository extends ChangeNotifier {
     _sosPhase = SosPhase.idle;
     _sosSecondsRemaining = 3;
     _missedCheckInAlertActive = false;
+    _sosRespondedByAdmin = null;
     notifyListeners();
     _supabase.upsertSosEvent(
       seniorId: 'senior_narayanan',
@@ -1901,6 +1997,7 @@ class EcosystemRepository extends ChangeNotifier {
   @override
   void dispose() {
     _sosTimer?.cancel();
+    _sosStreamSub?.cancel();
     super.dispose();
   }
 }

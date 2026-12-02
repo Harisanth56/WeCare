@@ -173,4 +173,35 @@ class LocalMedicineNotificationService {
       );
     } catch (_) {}
   }
+
+  Future<void> showSosAlertNotification({
+    required String seniorName,
+    required String address,
+    required bool isCountdown,
+  }) async {
+    if (!_initialized || !_enablePlatformPlugin || kIsWeb) {
+      return;
+    }
+    try {
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'wecare_sos_alerts',
+          'Emergency SOS Alerts',
+          importance: Importance.max,
+          priority: Priority.max,
+          fullScreenIntent: true,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      );
+      await _plugin.show(
+        id: 9110,
+        title: isCountdown
+            ? 'SOS Triggered: $seniorName (3s Countdown)'
+            : 'URGENT SOS: $seniorName Needs Help!',
+        body: '$address • Family & Ward 12 RWA alerted.',
+        notificationDetails: details,
+        payload: 'sos_alert',
+      );
+    } catch (_) {}
+  }
 }

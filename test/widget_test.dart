@@ -340,4 +340,61 @@ void main() {
 
     expect(repo.serviceRequests.length, initialRequests + 1);
   });
+
+  testWidgets(
+      'Senior SOS immediately pops urgent alert dialogs in Family and Admin sections',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = EcosystemRepository(startAuthenticated: true);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    // Senior triggers SOS
+    await tester.ensureVisible(find.text('NEED HELP NOW'));
+    await tester.tap(find.text('NEED HELP NOW'));
+    await tester.pump();
+    expect(repo.sosPhase, SosPhase.countdown);
+    expect(find.text('EMERGENCY SOS'), findsOneWidget);
+
+    // Switch to Family (Mobile) while countdown/SOS is running -> Family popup appears
+    await tester.tap(find.text('Family (Mobile)'));
+    await tester.pumpAndSettle();
+    expect(find.text('URGENT SOS: Narayanan Needs Help!'), findsOneWidget);
+    expect(
+      find.text('Just-In-Time Medical Card (Unlocked During SOS)'),
+      findsOneWidget,
+    );
+
+    // Dismiss popup via Acknowledge -> persistent Family SOS banner stays visible
+    await tester.ensureVisible(find.text('Acknowledge'));
+    await tester.tap(find.text('Acknowledge'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('URGENT: Appa triggered SOS!'), findsOneWidget);
+
+    // Advance past 3-second countdown so SOS enters active phase
+    await tester.pump(const Duration(seconds: 4));
+
+    // Switch to Admin (Desktop) -> Admin SOS Escalation popup appears
+    await tester.ensureVisible(find.text('Admin (Desktop)'));
+    await tester.tap(find.text('Admin (Desktop)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ward 12 SOS Escalation: Narayanan'), findsOneWidget);
+    expect(find.text('Dispatch Volunteer Escort Now'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Dispatch Volunteer Escort Now'));
+    await tester.tap(find.text('Dispatch Volunteer Escort Now'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Escort Assigned'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Mark Resolved').last);
+    await tester.tap(find.text('Mark Resolved').last);
+    await tester.pumpAndSettle();
+    expect(repo.sosPhase, SosPhase.idle);
+    expect(find.text('Ward 12 SOS Escalation: Narayanan'), findsNothing);
+  });
 }

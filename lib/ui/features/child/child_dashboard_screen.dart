@@ -6,9 +6,10 @@ import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/l10n/app_localizations.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
 import 'package:wecare/ui/features/auth/qr_handshake_sheet.dart';
+import 'package:wecare/ui/widgets/emergency_sos_alert_dialog.dart';
 
 /// Tier 2: Remote Child / Caregiver (Meera in Bengaluru) dashboard.
-class ChildDashboardScreen extends StatelessWidget {
+class ChildDashboardScreen extends StatefulWidget {
   const ChildDashboardScreen({
     super.key,
     required this.repository,
@@ -17,6 +18,35 @@ class ChildDashboardScreen extends StatelessWidget {
 
   final EcosystemRepository repository;
   final ExternalLaunchService launchService;
+
+  @override
+  State<ChildDashboardScreen> createState() => _ChildDashboardScreenState();
+}
+
+class _ChildDashboardScreenState extends State<ChildDashboardScreen>
+    with SosPopupWatcherMixin<ChildDashboardScreen> {
+  EcosystemRepository get repository => widget.repository;
+  ExternalLaunchService get launchService => widget.launchService;
+
+  @override
+  EcosystemRepository get sosRepository => widget.repository;
+
+  @override
+  ExternalLaunchService get sosLaunchService => widget.launchService;
+
+  @override
+  bool get isAdminSosView => false;
+
+  void _openSosPopupManually() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => EmergencySosAlertDialog(
+        repository: repository,
+        launchService: launchService,
+        isAdminPortal: false,
+      ),
+    );
+  }
 
   Future<void> _showGeminiKeyDialog(BuildContext context) {
     return showDialog<void>(
@@ -134,7 +164,9 @@ class ChildDashboardScreen extends StatelessWidget {
                       header: true,
                       child: Text(
                         sosActive
-                            ? 'URGENT: Appa triggered SOS!'
+                            ? (repository.sosPhase == SosPhase.countdown
+                                  ? 'URGENT: Appa triggered SOS! (3s Countdown: ${repository.sosSecondsRemaining}s)'
+                                  : 'URGENT: Appa triggered SOS!')
                             : 'Missed 10:30 AM Morning Check-In',
                         style: TextStyle(
                           fontSize: 20,
@@ -147,9 +179,22 @@ class ChildDashboardScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message Rajesh directly if needed:',
+                      sosActive
+                          ? 'Linked Neighbour ${repository.primaryNeighbour.name} alerted • Blood: ${repository.medicalCard.bloodGroup} • ${repository.medicalCard.address}'
+                          : 'Linked Neighbour ${repository.primaryNeighbour.name} notified. Call or message Rajesh directly if needed:',
                       style: const TextStyle(fontSize: 17),
                     ),
+                    if (repository.sosRespondedByAdmin != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Ward 12 Volunteer / RWA Dispatched: ${repository.sosRespondedByAdmin}',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: WeCareColors.deepSageAccessible,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 10,
@@ -167,17 +212,35 @@ class ChildDashboardScreen extends StatelessWidget {
                               Text('Call ${repository.primaryNeighbour.name}'),
                         ),
                         ElevatedButton.icon(
-                          onPressed: () => launchService.openWhatsApp(
-                            phoneNumber: repository.primaryNeighbour.phone,
-                            message:
-                                'Hi ${repository.primaryNeighbour.name}, this is Meera. Could you please check on Appa at House #14?',
-                          ),
+                          onPressed: () {
+                            repository.markNeighbourWhatsAppDispatched();
+                            launchService.openWhatsApp(
+                              phoneNumber: repository.primaryNeighbour.phone,
+                              message:
+                                  'Hi ${repository.primaryNeighbour.name}, this is Meera. Could you please check on Appa at ${repository.medicalCard.address}?',
+                            );
+                          },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: WeCareColors.whatsAppGreen,
                           ),
                           icon: const Icon(Icons.chat_rounded),
                           label: const Text('WhatsApp Neighbour'),
                         ),
+                        if (sosActive) ...[
+                          OutlinedButton.icon(
+                            onPressed: _openSosPopupManually,
+                            icon: const Icon(Icons.medical_information_rounded),
+                            label: const Text('Open SOS Card'),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: repository.resolveSos,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: WeCareColors.deepSageAccessible,
+                            ),
+                            icon: const Icon(Icons.check_circle_rounded),
+                            label: const Text('Mark Resolved'),
+                          ),
+                        ],
                       ],
                     ),
                   ],

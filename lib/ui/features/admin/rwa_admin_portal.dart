@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
+import 'package:wecare/data/services/external_launch_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 import 'package:wecare/ui/core/wecare_theme.dart';
 import 'package:wecare/ui/core/wecare_widgets.dart';
+import 'package:wecare/ui/widgets/emergency_sos_alert_dialog.dart';
 
 enum _AdminSection {
   wardOps,
@@ -16,16 +18,42 @@ class RwaAdminPortal extends StatefulWidget {
   const RwaAdminPortal({
     super.key,
     required this.repository,
+    this.launchService,
   });
 
   final EcosystemRepository repository;
+  final ExternalLaunchService? launchService;
 
   @override
   State<RwaAdminPortal> createState() => _RwaAdminPortalState();
 }
 
-class _RwaAdminPortalState extends State<RwaAdminPortal> {
+class _RwaAdminPortalState extends State<RwaAdminPortal>
+    with SosPopupWatcherMixin<RwaAdminPortal> {
   _AdminSection _section = _AdminSection.wardOps;
+  late final ExternalLaunchService _fallbackLaunchService =
+      ExternalLaunchService();
+
+  @override
+  EcosystemRepository get sosRepository => widget.repository;
+
+  @override
+  ExternalLaunchService get sosLaunchService =>
+      widget.launchService ?? _fallbackLaunchService;
+
+  @override
+  bool get isAdminSosView => true;
+
+  void _openSosPopupManually() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => EmergencySosAlertDialog(
+        repository: widget.repository,
+        launchService: sosLaunchService,
+        isAdminPortal: true,
+      ),
+    );
+  }
 
   static const _navItems = <(_AdminSection section, String label, IconData icon)>[
     (_AdminSection.wardOps, 'Ward 12 Overview', Icons.shield_rounded),
@@ -312,19 +340,68 @@ class _RwaAdminPortalState extends State<RwaAdminPortal> {
                 children: [
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 640),
-                    child: Text(
-                      sosActive
-                          ? 'ESCALATION: ${widget.repository.medicalCard.seniorName} (House #14) SOS Active — Linked Neighbour ${widget.repository.primaryNeighbour.name} alerted.'
-                          : 'MISSED 10:30 AM CHECK-IN: ${widget.repository.medicalCard.seniorName} (House #14) — Nudge dispatched.',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          sosActive
+                              ? (widget.repository.sosPhase ==
+                                        SosPhase.countdown
+                                    ? 'WARD 12 SOS COUNTDOWN (${widget.repository.sosSecondsRemaining}s): ${widget.repository.medicalCard.seniorName} (${widget.repository.medicalCard.address})'
+                                    : 'WARD 12 SOS ESCALATION: ${widget.repository.medicalCard.seniorName} (${widget.repository.medicalCard.address}) SOS Active')
+                              : 'MISSED 10:30 AM CHECK-IN: ${widget.repository.medicalCard.seniorName} (House #14) — Nudge dispatched.',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (sosActive) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Blood: ${widget.repository.medicalCard.bloodGroup} • Conditions: ${widget.repository.medicalCard.conditions} • Linked Neighbour: ${widget.repository.primaryNeighbour.name} alerted.',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: WeCareColors.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  ElevatedButton(
-                    onPressed: widget.repository.resolveSos,
-                    child: const Text('Mark Resolved'),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      if (sosActive) ...[
+                        ElevatedButton.icon(
+                          onPressed:
+                              widget.repository.sosRespondedByAdmin != null
+                              ? null
+                              : () => widget.repository.respondToSosAsAdmin(
+                                  widget.repository.activeAccount.fullName,
+                                ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: WeCareColors.calmIndigo,
+                          ),
+                          icon: const Icon(Icons.directions_run_rounded),
+                          label: Text(
+                            widget.repository.sosRespondedByAdmin != null
+                                ? 'Escort Dispatched'
+                                : 'Dispatch Escort',
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _openSosPopupManually,
+                          icon: const Icon(Icons.medical_information_rounded),
+                          label: const Text('Open SOS Card'),
+                        ),
+                      ],
+                      ElevatedButton(
+                        onPressed: widget.repository.resolveSos,
+                        child: const Text('Mark Resolved'),
+                      ),
+                    ],
                   ),
                 ],
               ),

@@ -285,7 +285,8 @@ class WeCareShell extends StatelessWidget {
       }
     }
 
-    if (repository.sosPhase != SosPhase.idle) {
+    if (repository.sosPhase != SosPhase.idle &&
+        repository.activeRole == AppRole.senior) {
       return SosOverlayScreen(
         repository: repository,
         speechService: speechService,
@@ -373,7 +374,10 @@ class WeCareShell extends StatelessWidget {
           launchService: launchService,
         );
       case AppRole.admin:
-        return RwaAdminPortal(repository: repository);
+        return RwaAdminPortal(
+          repository: repository,
+          launchService: launchService,
+        );
       case AppRole.splitDemo:
         return LiveSplitViewScreen(
           repository: repository,
@@ -550,6 +554,7 @@ class _DesktopPresenterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final isAuth = repository.authStage == AuthEntryStage.authenticated;
+    final sosActive = repository.sosPhase != SosPhase.idle;
 
     return Container(
       width: double.infinity,
@@ -600,12 +605,14 @@ class _DesktopPresenterBar extends StatelessWidget {
                 _PresenterChip(
                   label: 'Family (Mobile)',
                   selected: isAuth && repository.activeRole == AppRole.child,
+                  urgentAlert: sosActive,
                   onTap: () =>
                       repository.enterPresenterDemo(role: AppRole.child),
                 ),
                 _PresenterChip(
                   label: 'Admin (Desktop)',
                   selected: isAuth && repository.activeRole == AppRole.admin,
+                  urgentAlert: sosActive,
                   onTap: () =>
                       repository.enterPresenterDemo(role: AppRole.admin),
                 ),
@@ -630,11 +637,13 @@ class _PresenterChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.urgentAlert = false,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final bool urgentAlert;
 
   @override
   Widget build(BuildContext context) {
@@ -644,14 +653,32 @@ class _PresenterChip extends StatelessWidget {
         selected: selected,
         onSelected: (_) => onTap(),
         materialTapTargetSize: MaterialTapTargetSize.padded,
-        selectedColor: WeCareColors.calmIndigo,
-        backgroundColor: WeCareColors.surfaceSubtle,
+        selectedColor: urgentAlert
+            ? WeCareColors.sosCrimsonDark
+            : WeCareColors.calmIndigo,
+        backgroundColor: urgentAlert
+            ? WeCareColors.sosSoftBg
+            : WeCareColors.surfaceSubtle,
+        side: urgentAlert
+            ? const BorderSide(color: WeCareColors.sosCrimsonDark, width: 1.5)
+            : null,
+        avatar: urgentAlert
+            ? Icon(
+                Icons.notifications_active_rounded,
+                size: 18,
+                color: selected ? Colors.white : WeCareColors.sosCrimsonDark,
+              )
+            : null,
         label: Text(
           label,
           style: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : WeCareColors.charcoalInk,
+            color: selected
+                ? Colors.white
+                : (urgentAlert
+                      ? WeCareColors.sosCrimsonDark
+                      : WeCareColors.charcoalInk),
           ),
         ),
       ),

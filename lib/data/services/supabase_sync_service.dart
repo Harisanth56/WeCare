@@ -180,4 +180,13 @@ class SupabaseSyncService {
         .stream(primaryKey: ['id'])
         .eq('senior_id', seniorId);
   }
+
+  Stream<List<Map<String, dynamic>>>? streamSeniorSos(String seniorId) {
+    final c = client;
+    if (c == null) return null;
+    return c
+        .from('sos_events')
+        .stream(primaryKey: ['id'])
+        .eq('senior_id', seniorId);
+  }
 }
