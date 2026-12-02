@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wecare/data/repositories/ecosystem_repository.dart';
 import 'package:wecare/data/services/scam_detector_service.dart';
 import 'package:wecare/data/services/voice_intent_service.dart';
+import 'package:wecare/data/services/voice_speech_service.dart';
 import 'package:wecare/domain/models/wecare_models.dart';
 
 void main() {
@@ -127,6 +128,21 @@ void main() {
 
       repo.resolveSos();
       expect(repo.sosPhase, SosPhase.idle);
+    });
+  });
+
+  group('VoiceSpeechService text normalization', () {
+    test('normalizes currency, symbols, and acronyms for natural speech', () {
+      final cleaned = VoiceSpeechService.cleanTextForSpeech(
+        'Plumber ₹150 ✓ • Check SMS & UPI & BP now',
+      );
+      expect(cleaned, contains('150 rupees'));
+      expect(cleaned, contains('done'));
+      expect(cleaned, contains('S M S'));
+      expect(cleaned, contains('U P I'));
+      expect(cleaned, contains('blood pressure'));
+      expect(cleaned, isNot(contains('₹')));
+      expect(cleaned, isNot(contains('✓')));
     });
   });
 }

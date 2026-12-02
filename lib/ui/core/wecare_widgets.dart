@@ -24,23 +24,41 @@ class ReadAloudButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return OutlinedButton.icon(
-      onPressed: () => speechService.speak(textToRead, localeCode: localeCode),
-      style: OutlinedButton.styleFrom(
-        minimumSize: Size(compact ? 56 : 120, 56),
-        padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
-        backgroundColor: WeCareColors.indigoSoftBg,
-        foregroundColor: WeCareColors.calmIndigo,
-        side: const BorderSide(color: WeCareColors.calmIndigo, width: 1.5),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-      ),
-      icon: const Icon(Icons.volume_up_rounded, size: 24),
-      label: Text(
-        l10n.readAloud,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-      ),
+    return ListenableBuilder(
+      listenable: speechService,
+      builder: (context, _) {
+        final speaking = speechService.isSpeaking;
+        return OutlinedButton.icon(
+          onPressed: () {
+            if (speaking) {
+              speechService.stopSpeaking();
+            } else {
+              speechService.speak(textToRead, localeCode: localeCode);
+            }
+          },
+          style: OutlinedButton.styleFrom(
+            minimumSize: Size(compact ? 56 : 120, 56),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
+            backgroundColor: speaking
+                ? WeCareColors.calmIndigo
+                : WeCareColors.indigoSoftBg,
+            foregroundColor:
+                speaking ? Colors.white : WeCareColors.calmIndigo,
+            side: const BorderSide(color: WeCareColors.calmIndigo, width: 1.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          icon: Icon(
+            speaking ? Icons.stop_circle_rounded : Icons.volume_up_rounded,
+            size: 24,
+          ),
+          label: Text(
+            speaking ? 'Stop' : l10n.readAloud,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        );
+      },
     );
   }
 }
@@ -698,7 +716,7 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
               onPressed: _toggleMic,
               style: ElevatedButton.styleFrom(
                 backgroundColor: widget.speechService.isListening
-                    ? WeCareColors.sosCrimson
+                    ? WeCareColors.sosCrimsonDark
                     : WeCareColors.terracottaDark,
                 minimumSize: const Size(double.infinity, 60),
               ),
@@ -713,6 +731,33 @@ class _VoiceMitrSheetBodyState extends State<_VoiceMitrSheetBody> {
                     ? 'Listening... Tap to Stop'
                     : 'Tap & Speak Now',
               ),
+            ),
+            const SizedBox(height: 12),
+            ListenableBuilder(
+              listenable: widget.speechService,
+              builder: (context, _) {
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilterChip(
+                      selected: widget.speechService.slowClearSpeech,
+                      onSelected: (v) {
+                        widget.speechService.setSlowClearSpeech(v);
+                      },
+                      label: const Text('Clear Gentle Pace'),
+                    ),
+                    Text(
+                      'Voice: ${widget.speechService.activeVoiceName}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: WeCareColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),
