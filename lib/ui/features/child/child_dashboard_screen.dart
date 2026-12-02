@@ -65,8 +65,8 @@ class _ChildDashboardScreenState extends State<ChildDashboardScreen>
   Future<void> _showAddMedicineDialog(
     BuildContext context, {
     MedicineItem? existing,
-  }) {
-    return showDialog<void>(
+  }) async {
+    await showDialog<String>(
       context: context,
       builder: (_) => _RemoteMedicineDialog(
         repository: repository,
@@ -977,6 +977,8 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
   late int _hour24;
   late int _minute;
   late String _frequency;
+  String? _validationError;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -1012,25 +1014,41 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
     setState(() {
       _hour24 = picked.hour;
       _minute = picked.minute;
-      _slotCtrl.text = picked.format(context);
+      _slotCtrl.text = picked.format(context).replaceAll('\u202F', ' ');
     });
   }
 
   void _syncClockFromText(String raw) {
-    final match = RegExp(
-      r'^\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\s*$',
-      caseSensitive: false,
-    ).firstMatch(raw);
-    if (match == null) return;
-    var hour = int.tryParse(match.group(1) ?? '') ?? _hour24;
-    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
-    final ampm = match.group(3)?.toUpperCase();
-    if (ampm == 'PM' && hour < 12) hour += 12;
-    if (ampm == 'AM' && hour == 12) hour = 0;
-    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
-      _hour24 = hour;
-      _minute = minute;
+    final parsed = EcosystemRepository.parseSlotTime(raw);
+    _hour24 = parsed.hour24;
+    _minute = parsed.minute;
+  }
+
+  Future<void> _saveAndSync() async {
+    if (_saving) return;
+    final cleanName = _nameCtrl.text.trim();
+    if (cleanName.isEmpty) {
+      setState(() {
+        _validationError = 'Please enter a medicine name first.';
+      });
+      return;
     }
+    setState(() {
+      _validationError = null;
+      _saving = true;
+    });
+    _syncClockFromText(_slotCtrl.text);
+    final statusMsg = await widget.repository.addOrUpdateMedicine(
+      existingId: widget.existingMedicine?.id,
+      name: cleanName,
+      dosage: _dosageCtrl.text,
+      slotLabel: _slotCtrl.text.replaceAll('\u202F', ' ').trim(),
+      hour24: _hour24,
+      minute: _minute,
+      frequency: _frequency,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(statusMsg);
   }
 
   @override
@@ -1049,7 +1067,15 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
           children: [
             TextField(
               controller: _nameCtrl,
-              decoration: const InputDecoration(labelText: 'Medicine Name'),
+              onChanged: (_) {
+                if (_validationError != null) {
+                  setState(() => _validationError = null);
+                }
+              },
+              decoration: InputDecoration(
+                labelText: 'Medicine Name',
+                errorText: _validationError,
+              ),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -1070,7 +1096,7 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
-                  onPressed: _pickTime,
+                  onPressed: _saving ? null : _pickTime,
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 48),
                   ),
@@ -1091,7 +1117,9 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
               children: _frequencyOptions.map((freq) {
                 return ChoiceChip(
                   selected: _frequency == freq,
-                  onSelected: (_) => setState(() => _frequency = freq),
+                  onSelected: _saving
+                      ? null
+                      : (_) => setState(() => _frequency = freq),
                   label: Text(freq),
                 );
               }).toList(),
@@ -1101,26 +1129,12 @@ class _RemoteMedicineDialogState extends State<_RemoteMedicineDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         ElevatedButton(
-          onPressed: () async {
-            _syncClockFromText(_slotCtrl.text);
-            if (_nameCtrl.text.trim().isNotEmpty) {
-              await widget.repository.addOrUpdateMedicine(
-                existingId: widget.existingMedicine?.id,
-                name: _nameCtrl.text,
-                dosage: _dosageCtrl.text,
-                slotLabel: _slotCtrl.text,
-                hour24: _hour24,
-                minute: _minute,
-                frequency: _frequency,
-              );
-            }
-            if (context.mounted) Navigator.of(context).pop();
-          },
-          child: const Text('Save & Sync Alarm'),
+          onPressed: _saving ? null : _saveAndSync,
+          child: Text(_saving ? 'Saving...' : 'Save & Sync Alarm'),
         ),
       ],
     );

@@ -147,13 +147,18 @@ class SupabaseSyncService {
       await c.from('medicines').upsert(payload);
       return null;
     } catch (e) {
-      // If `frequency` column has not yet been added in SQL, retry cleanly
-      // without the extra column so the medicine record still persists.
-      if (payload.containsKey('frequency') &&
-          e.toString().toLowerCase().contains('frequency')) {
+      // Retry stripping optional alarm metadata columns if Supabase table
+      // hasn't run the latest ALTER TABLE migration yet.
+      final errLower = e.toString().toLowerCase();
+      if (errLower.contains('frequency') ||
+          errLower.contains('hour_24') ||
+          errLower.contains('minute_60') ||
+          errLower.contains('column')) {
         try {
           final fallback = Map<String, dynamic>.from(payload)
-            ..remove('frequency');
+            ..remove('frequency')
+            ..remove('hour_24')
+            ..remove('minute_60');
           await c.from('medicines').upsert(fallback);
           return null;
         } catch (fallbackErr) {

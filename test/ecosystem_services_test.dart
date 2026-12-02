@@ -538,5 +538,34 @@ void main() {
       await controller.handleSpokenInput('എനിക്ക് ചായ കുടിക്കണം');
       expect(controller.messages.last.text, contains('വെള്ളം'));
     });
+
+    test('parses 12h/24h/Material-formatted alarm times and saves medicine alarms',
+        () async {
+      final parsedNarrow = EcosystemRepository.parseSlotTime('2:05\u202FPM');
+      expect(parsedNarrow.hour24, 14);
+      expect(parsedNarrow.minute, 5);
+
+      final parsed24 = EcosystemRepository.parseSlotTime('21:30');
+      expect(parsed24.hour24, 21);
+      expect(parsed24.minute, 30);
+
+      final repo = EcosystemRepository();
+      addTearDown(repo.dispose);
+      final msg = await repo.addOrUpdateMedicine(
+        name: 'Zincovit',
+        dosage: '1 Tablet',
+        slotLabel: '2:05 PM',
+        hour24: 14,
+        minute: 5,
+        frequency: 'Twice daily',
+      );
+      expect(msg, contains('2:05 PM'));
+      expect(
+        repo.medicines.any(
+          (m) => m.name == 'Zincovit' && m.hour24 == 14 && m.minute == 5,
+        ),
+        isTrue,
+      );
+    });
   });
 }

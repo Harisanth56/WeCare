@@ -558,14 +558,14 @@ class EcosystemRepository extends ChangeNotifier {
   void _startMedicineAlarmClock() {
     _medicineAlarmTimer?.cancel();
     _medicineAlarmTimer = Timer.periodic(
-      const Duration(seconds: 15),
+      const Duration(seconds: 5),
       (_) => _checkDueMedicineAlarms(),
     );
   }
 
   void _checkDueMedicineAlarms() {
     if (_authStage != AuthEntryStage.authenticated ||
-        _activeRole != AppRole.senior) {
+        (_activeRole != AppRole.senior && _activeRole != AppRole.splitDemo)) {
       return;
     }
     final now = DateTime.now();
@@ -664,19 +664,21 @@ class EcosystemRepository extends ChangeNotifier {
         }
         _hasSeenRemoteMedicines = true;
         final mapped = rows
-            .map(
-              (r) => MedicineItem(
+            .map((r) {
+              final slot = r['slot_label'] as String? ?? '8:00 AM';
+              final parsed = parseSlotTime(slot);
+              return MedicineItem(
                 id: r['id'] as String,
                 name: r['name'] as String? ?? 'Medicine',
                 dosage: r['dosage'] as String? ?? '',
-                slotLabel: r['slot_label'] as String? ?? '8:00 AM',
-                hour24: (r['hour_24'] as num?)?.toInt() ?? 8,
-                minute: (r['minute_60'] as num?)?.toInt() ?? 0,
+                slotLabel: slot,
+                hour24: (r['hour_24'] as num?)?.toInt() ?? parsed.hour24,
+                minute: (r['minute_60'] as num?)?.toInt() ?? parsed.minute,
                 frequency: r['frequency'] as String? ?? 'Once daily',
                 taken: r['taken'] as bool? ?? false,
                 refillRequested: r['refill_requested'] as bool? ?? false,
-              ),
-            )
+              );
+            })
             .toList()
           ..sort((a, b) =>
               (a.hour24 * 60 + a.minute).compareTo(b.hour24 * 60 + b.minute));
@@ -1323,8 +1325,28 @@ class EcosystemRepository extends ChangeNotifier {
     }
   }
 
+  /// Parses human clock text like "2:05 PM", "2.05pm", or "14:05".
+  static ({int hour24, int minute}) parseSlotTime(String raw) {
+    final normalized = raw.replaceAll('\u202F', ' ').replaceAll('\u00A0', ' ');
+    final match = RegExp(
+      r'^\s*(\d{1,2})(?:[:.](\d{1,2}))?\s*(AM|PM)?\s*$',
+      caseSensitive: false,
+    ).firstMatch(normalized);
+    if (match == null) return (hour24: 8, minute: 0);
+    var hour = int.tryParse(match.group(1) ?? '') ?? 8;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final ampm = match.group(3)?.toUpperCase();
+    if (ampm == 'PM' && hour < 12) hour += 12;
+    if (ampm == 'AM' && hour == 12) hour = 0;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return (hour24: 8, minute: 0);
+    }
+    return (hour24: hour, minute: minute);
+  }
+
   /// Remote Medicine Editor used by Daughter Meera in Child Dashboard.
-  Future<void> addOrUpdateMedicine({
+  /// Saves locally + schedules phone alarms immediately, then syncs to DB.
+  Future<String> addOrUpdateMedicine({
     String? existingId,
     required String name,
     required String dosage,
@@ -1333,48 +1355,88 @@ class EcosystemRepository extends ChangeNotifier {
     required int minute,
     String frequency = 'Once daily',
   }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      return 'Medicine name is required.';
+    }
+    final cleanDosage = dosage.trim().isEmpty ? '1 Tablet' : dosage.trim();
+    final cleanSlot = slotLabel.trim().isEmpty ? '8:00 AM' : slotLabel.trim();
+    final cleanFreq =
+        frequency.trim().isEmpty ? 'Once daily' : frequency.trim();
+
+    late final MedicineItem savedItem;
     if (existingId != null) {
       final index = _medicines.indexWhere((m) => m.id == existingId);
       if (index != -1) {
-        _medicines[index] = _medicines[index].copyWith(
-          name: name.trim(),
-          dosage: dosage.trim(),
-          slotLabel: slotLabel.trim(),
+        savedItem = _medicines[index].copyWith(
+          name: cleanName,
+          dosage: cleanDosage,
+          slotLabel: cleanSlot,
           hour24: hour24,
           minute: minute,
-          frequency: frequency.trim().isEmpty ? 'Once daily' : frequency.trim(),
+          frequency: cleanFreq,
+          taken: false,
         );
+        _medicines[index] = savedItem;
+        _firedMedicineAlarmKeys.removeWhere((k) => k.startsWith('${existingId}_'));
+      } else {
+        savedItem = MedicineItem(
+          id: existingId,
+          name: cleanName,
+          dosage: cleanDosage,
+          slotLabel: cleanSlot,
+          hour24: hour24,
+          minute: minute,
+          frequency: cleanFreq,
+          taken: false,
+        );
+        _medicines.add(savedItem);
       }
     } else {
-      final item = MedicineItem(
+      savedItem = MedicineItem(
         id: 'med_${DateTime.now().millisecondsSinceEpoch}',
-        name: name.trim(),
-        dosage: dosage.trim(),
-        slotLabel: slotLabel.trim(),
+        name: cleanName,
+        dosage: cleanDosage,
+        slotLabel: cleanSlot,
         hour24: hour24,
         minute: minute,
-        frequency: frequency.trim().isEmpty ? 'Once daily' : frequency.trim(),
+        frequency: cleanFreq,
         taken: false,
       );
-      _medicines.add(item);
+      _medicines.add(savedItem);
     }
+
     notifyListeners();
     await _persistMedicines();
-    for (final med in _medicines) {
-      await _supabase.upsertMedicine(
-        seniorId: 'senior_narayanan',
-        fields: {
-          'id': med.id,
-          'name': med.name,
-          'dosage': med.dosage,
-          'slot_label': med.slotLabel,
-          'hour_24': med.hour24,
-          'minute_60': med.minute,
-          'frequency': med.frequency,
-          'taken': med.taken,
-          'refill_requested': med.refillRequested,
-        },
-      );
+    _checkDueMedicineAlarms();
+
+    if (!_supabase.isConnected) {
+      return 'Alarm scheduled locally ($cleanSlot).';
+    }
+
+    try {
+      final err = await _supabase
+          .upsertMedicine(
+            seniorId: 'senior_narayanan',
+            fields: {
+              'id': savedItem.id,
+              'name': savedItem.name,
+              'dosage': savedItem.dosage,
+              'slot_label': savedItem.slotLabel,
+              'hour_24': savedItem.hour24,
+              'minute_60': savedItem.minute,
+              'frequency': savedItem.frequency,
+              'taken': savedItem.taken,
+              'refill_requested': savedItem.refillRequested,
+            },
+          )
+          .timeout(const Duration(seconds: 4));
+      if (err == null) {
+        return 'Alarm synced ($cleanSlot) to Senior device!';
+      }
+      return 'Alarm scheduled locally ($cleanSlot) — cloud sync pending.';
+    } catch (_) {
+      return 'Alarm scheduled locally ($cleanSlot) — cloud sync timed out.';
     }
   }
 

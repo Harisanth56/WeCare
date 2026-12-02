@@ -30,6 +30,7 @@ class LocalMedicineNotificationService {
 
     try {
       tzdata.initializeTimeZones();
+      _configureLocalTimezone();
       const androidSettings = AndroidInitializationSettings(
         '@mipmap/ic_launcher',
       );
@@ -55,15 +56,38 @@ class LocalMedicineNotificationService {
         },
       );
 
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.requestNotificationsPermission();
+      try {
+        final canExact =
+            await androidPlugin?.canScheduleExactNotifications() ?? false;
+        if (!canExact) {
+          await androidPlugin?.requestExactAlarmsPermission();
+        }
+      } catch (_) {}
 
       _initialized = true;
     } catch (e) {
       debugPrint('Local medicine notification init skipped: $e');
     }
+  }
+
+  void _configureLocalTimezone() {
+    try {
+      final offsetMs = DateTime.now().timeZoneOffset.inMilliseconds;
+      // Prefer Asia/Kolkata when offset is +05:30, otherwise match current offset.
+      if (offsetMs == const Duration(hours: 5, minutes: 30).inMilliseconds) {
+        tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
+        return;
+      }
+      for (final loc in tz.timeZoneDatabase.locations.values) {
+        if (loc.currentTimeZone.offset.inMilliseconds == offsetMs) {
+          tz.setLocalLocation(loc);
+          return;
+        }
+      }
+    } catch (_) {}
   }
 
   /// Pure helper for computing the next local schedule time for a pill slot.
@@ -109,6 +133,15 @@ class LocalMedicineNotificationService {
     try {
       await _plugin.cancelAll();
       final now = tz.TZDateTime.now(tz.local);
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      var useExact = false;
+      try {
+        useExact =
+            await androidPlugin?.canScheduleExactNotifications() ?? false;
+      } catch (_) {
+        useExact = false;
+      }
 
       var notifId = 1000;
       for (final med in medicines) {
@@ -163,22 +196,27 @@ class LocalMedicineNotificationService {
               body: body,
               scheduledDate: scheduledDate,
               notificationDetails: details,
-              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+              androidScheduleMode: useExact
+                  ? AndroidScheduleMode.exactAllowWhileIdle
+                  : AndroidScheduleMode.inexactAllowWhileIdle,
               matchDateTimeComponents: DateTimeComponents.time,
               payload: med.id,
             );
           } catch (_) {
-            // Android 14+ falls back cleanly when exact alarm special access isn't enabled.
-            await _plugin.zonedSchedule(
-              id: currentId,
-              title: title,
-              body: body,
-              scheduledDate: scheduledDate,
-              notificationDetails: details,
-              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-              matchDateTimeComponents: DateTimeComponents.time,
-              payload: med.id,
-            );
+            try {
+              await _plugin.zonedSchedule(
+                id: currentId,
+                title: title,
+                body: body,
+                scheduledDate: scheduledDate,
+                notificationDetails: details,
+                androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+                matchDateTimeComponents: DateTimeComponents.time,
+                payload: med.id,
+              );
+            } catch (err) {
+              debugPrint('Skipped single pill alarm (${med.name}): $err');
+            }
           }
         }
       }
